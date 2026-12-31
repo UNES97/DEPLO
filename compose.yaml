@@ -1,0 +1,46 @@
+name: deplo
+
+services:
+  deplo:
+    build: .
+    restart: unless-stopped
+    environment:
+      DEPLO_SECRET_KEY: ${DEPLO_SECRET_KEY:?Set DEPLO_SECRET_KEY in .env}
+      DEPLO_SETUP_TOKEN: ${DEPLO_SETUP_TOKEN:-}
+      DATABASE_URL: postgres://deplo:deplo@postgres:5432/deplo?sslmode=disable
+      DEPLO_ADDR: 0.0.0.0:8080
+      DEPLO_PROXY_ADDR: 0.0.0.0:8081
+      DEPLO_DOCKER_NETWORK: deplo-apps
+      DEPLO_APP_URL: http://{slug}.localhost:${DEPLO_PROXY_PORT:-8081}
+    ports:
+      - "127.0.0.1:${DEPLO_PORT:-8080}:8080"
+      - "127.0.0.1:${DEPLO_PROXY_PORT:-8081}:8081"
+    volumes:
+      # Gives DEPLO full control of this Docker host.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [default, apps]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: deplo
+      POSTGRES_PASSWORD: deplo
+      POSTGRES_DB: deplo
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "deplo"]
+      interval: 2s
+      retries: 30
+
+networks:
+  # Deployed applications join this network. The database stays off it.
+  apps:
+    name: deplo-apps
+
+volumes:
+  data:

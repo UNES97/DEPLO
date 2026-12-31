@@ -1,0 +1,433 @@
+// Package deploy builds and releases applications with git and the Docker CLI.
+package deploy
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/UNES97/DEPLO/internal/secret"
+)
+
+type Engine struct {
+	DB  *pgxpool.Pool
+	Box *secret.Box
+	// Network, when set, is the Docker network DEPLO shares with applications.
+	// When empty, applications are published on a random loopback port.
+	Network string
+
+	wake    chan struct{}
+	mu      sync.Mutex
+	running map[int64]context.CancelFunc
+}
+
+type job struct {
+	id, appID                                            int64
+	trigger, image, slug, repo, branch, dockerfile, name string
+	health, env                                          string
+	port                                                 int
+}
+
+// failure carries a suggestion alongside the error shown to the user.
+type failure struct {
+	err  error
+	hint string
+}
+
+func (f failure) Error() string { return f.err.Error() }
+
+func NewEngine(db *pgxpool.Pool, box *secret.Box, network string) *Engine {
+	return &Engine{DB: db, Box: box, Network: network, wake: make(chan struct{}, 1), running: map[int64]context.CancelFunc{}}
+}
+
+func (e *Engine) Wake() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Recover fails deployments that were interrupted by a restart.
+func (e *Engine) Recover(ctx context.Context) error {
+	rows, err := e.DB.Query(ctx, `UPDATE deployments SET status='failed', finished_at=now(),
+		error='DEPLO restarted while this deployment was running', hint='Deploy again.'
+		WHERE status IN ('building','deploying') RETURNING container`)
+	if err != nil {
+		return err
+	}
+	var orphans []string
+	for rows.Next() {
+		var container string
+		if err := rows.Scan(&container); err != nil {
+			return err
+		}
+		if container != "" {
+			orphans = append(orphans, container)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range orphans {
+		e.remove(c)
+	}
+	return nil
+}
+
+// Run processes queued deployments one at a time until ctx ends.
+func (e *Engine) Run(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		for e.next(ctx) {
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.wake:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (e *Engine) next(parent context.Context) bool {
+	var j job
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	defer cancel()
+
+	// The lock makes claiming and Cancel mutually exclusive.
+	e.mu.Lock()
+	err := e.DB.QueryRow(ctx, `WITH claimed AS (
+			UPDATE deployments SET status='building', started_at=now()
+			WHERE id = (SELECT id FROM deployments WHERE status='queued' ORDER BY id LIMIT 1)
+			RETURNING id, app_id, trigger, image, port)
+		SELECT c.id, c.app_id, c.trigger, c.image, a.slug, a.repo_url, a.branch, a.dockerfile, a.name, a.health_path, a.env,
+			CASE WHEN c.port > 0 THEN c.port ELSE a.port END
+		FROM claimed c JOIN apps a ON a.id=c.app_id`).Scan(
+		&j.id, &j.appID, &j.trigger, &j.image, &j.slug, &j.repo, &j.branch, &j.dockerfile, &j.name, &j.health, &j.env, &j.port)
+	if err == nil {
+		e.running[j.id] = cancel
+	}
+	e.mu.Unlock()
+	if err != nil {
+		return false
+	}
+	defer func() {
+		e.mu.Lock()
+		delete(e.running, j.id)
+		e.mu.Unlock()
+	}()
+
+	if err := e.deploy(ctx, j); err != nil {
+		status, message, hint := "failed", err.Error(), ""
+		var f failure
+		if errors.As(err, &f) {
+			hint = f.hint
+		}
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled):
+			status, message, hint = "cancelled", "Cancelled by user", ""
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			message, hint = "Deployment exceeded 30 minutes", "Check the build log for a step that hangs."
+		}
+		message = strings.ToUpper(message[:1]) + message[1:]
+		e.line(j.id, message)
+		e.exec(`UPDATE deployments SET status=$2, error=$3, hint=$4, finished_at=now() WHERE id=$1`, j.id, status, message, hint)
+		e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d %s", j.id, status))
+	}
+	return true
+}
+
+// Cancel stops a queued or running deployment. It reports false if it already finished.
+func (e *Engine) Cancel(ctx context.Context, id int64) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if cancel, ok := e.running[id]; ok {
+		cancel()
+		return true, nil
+	}
+	tag, err := e.DB.Exec(ctx, `UPDATE deployments SET status='cancelled', finished_at=now() WHERE id=$1 AND status='queued'`, id)
+	return tag.RowsAffected() > 0, err
+}
+
+func (e *Engine) deploy(ctx context.Context, j job) error {
+	logf := func(line string) { e.line(j.id, line) }
+
+	if j.trigger == "rollback" {
+		logf("Reusing image " + j.image)
+		if _, err := Output(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", j.image); err != nil {
+			return failure{errors.New("the image for that version no longer exists"), "Deploy the commit again instead."}
+		}
+	} else {
+		image, err := e.build(ctx, j, logf)
+		if err != nil {
+			return err
+		}
+		j.image = image
+	}
+
+	container := fmt.Sprintf("deplo-%s-%d", j.slug, j.id)
+	if _, err := e.DB.Exec(ctx, `UPDATE deployments SET status='deploying', image=$2, container=$3, port=$4 WHERE id=$1`,
+		j.id, j.image, container, j.port); err != nil {
+		return err
+	}
+	if err := e.start(ctx, j, container, logf); err != nil {
+		logf("--- Last output from the new container ---")
+		_ = Stream(context.Background(), nil, logf, "docker", "logs", "--tail", "50", container)
+		e.remove(container)
+		return err
+	}
+
+	// Release: switch traffic first, then remove the older containers.
+	tx, err := e.DB.Begin(ctx)
+	if err != nil {
+		e.remove(container)
+		return err
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(ctx, `UPDATE apps SET current_deployment_id=$1 WHERE id=$2`, j.id, j.appID); err == nil {
+		_, err = tx.Exec(ctx, `UPDATE deployments SET status='healthy', finished_at=now() WHERE id=$1`, j.id)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		e.remove(container)
+		return err
+	}
+	logf("Deployment is live")
+	old, _ := Output(context.Background(), "docker", "ps", "-a", "--filter", "label=deplo.app="+strconv.FormatInt(j.appID, 10),
+		"--filter", "label=deplo.managed=true", "--format", "{{.Names}}")
+	for _, name := range strings.Fields(old) {
+		if name != container && strings.HasPrefix(name, "deplo-"+j.slug+"-") {
+			e.remove(name)
+		}
+	}
+	e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d is live", j.id))
+	return nil
+}
+
+func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, error) {
+	dir, err := os.MkdirTemp("", "deplo-build-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	src := filepath.Join(dir, "src")
+
+	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https"}
+	config := [][2]string{{"credential.helper", ""}}
+	if u, err := url.Parse(j.repo); err == nil && strings.EqualFold(u.Host, "github.com") {
+		if token := e.GitHubToken(ctx); token != "" {
+			auth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+			config = append(config, [2]string{"http.https://github.com/.extraheader", "Authorization: Basic " + auth})
+		}
+	}
+	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(config)))
+	for i, kv := range config {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
+	}
+
+	args := []string{"clone", "--depth", "1"}
+	if j.branch != "" {
+		args = append(args, "--branch", j.branch)
+	}
+	logf("Cloning " + j.repo)
+	if err := Stream(ctx, env, logf, "git", append(args, "--", j.repo, src)...); err != nil {
+		return "", failure{errors.New("could not clone the repository"),
+			"Check the URL and branch. For a private repository, connect GitHub in Settings with a token that can read it."}
+	}
+	info, err := Output(ctx, "git", "-C", src, "log", "-1", "--format=%H%n%s")
+	if err != nil {
+		return "", err
+	}
+	sha, message, _ := strings.Cut(info, "\n")
+	e.exec(`UPDATE deployments SET commit_sha=$2, commit_message=$3 WHERE id=$1`, j.id, sha, message)
+
+	root, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return "", err
+	}
+	file, err := filepath.EvalSymlinks(filepath.Join(root, j.dockerfile))
+	rel, relErr := filepath.Rel(root, file)
+	if err != nil || relErr != nil || !filepath.IsLocal(rel) {
+		return "", failure{fmt.Errorf("%s was not found in the repository", j.dockerfile),
+			"Add a Dockerfile to the repository or change the Dockerfile path in the application settings."}
+	}
+
+	image := fmt.Sprintf("deplo/%s:%d", j.slug, j.id)
+	logf("Building image " + image)
+	err = Stream(ctx, nil, logf, "docker", "build", "--progress=plain",
+		"--label", "deplo.app="+strconv.FormatInt(j.appID, 10), "-t", image, "-f", file, root)
+	if err != nil {
+		return "", failure{errors.New("the Docker build failed"),
+			"Find the first ERROR line in the build log. Running docker build locally usually reproduces it."}
+	}
+	return image, nil
+}
+
+func (e *Engine) start(ctx context.Context, j job, container string, logf func(string)) error {
+	env, err := e.Env(j.env)
+	if err != nil {
+		return failure{errors.New("could not decrypt environment variables"), "The secret key changed. Save the variables again."}
+	}
+	if _, ok := env["PORT"]; !ok {
+		env["PORT"] = strconv.Itoa(j.port)
+	}
+	file, err := os.CreateTemp("", "deplo-env-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	for k, v := range env {
+		fmt.Fprintf(file, "%s=%s\n", k, v)
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+
+	args := []string{"run", "-d", "--name", container,
+		"--label", "deplo.app=" + strconv.FormatInt(j.appID, 10), "--label", "deplo.managed=true",
+		"--restart", "unless-stopped", "--memory", "512m", "--security-opt", "no-new-privileges",
+		"--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--env-file", file.Name()}
+	if e.Network != "" {
+		args = append(args, "--network", e.Network)
+	} else {
+		args = append(args, "-p", fmt.Sprintf("127.0.0.1::%d", j.port))
+	}
+	logf("Starting container " + container)
+	if _, err := Output(ctx, "docker", append(args, j.image)...); err != nil {
+		return failure{fmt.Errorf("could not start the container: %w", err), "Check that the image defines a start command."}
+	}
+
+	addr, err := e.Upstream(ctx, container, j.port)
+	if err != nil {
+		return failure{errors.New("the container stopped immediately"), "Read the container output below for the cause."}
+	}
+	logf(fmt.Sprintf("Waiting for a response on port %d%s", j.port, j.health))
+	client := http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+		state, err := Output(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", container)
+		if err != nil || state != "true 0" {
+			return failure{errors.New("the application exited during startup"),
+				"Read the container output below. Missing environment variables are a common cause."}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+j.health, nil)
+		if err != nil {
+			return err
+		}
+		if res, err := client.Do(req); err == nil {
+			res.Body.Close()
+			if res.StatusCode < 500 {
+				logf(fmt.Sprintf("Health check passed (HTTP %d)", res.StatusCode))
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return failure{errors.New("the health check did not pass within 60 seconds"),
+		fmt.Sprintf("Make sure the app listens on 0.0.0.0:%d (not localhost) and that %s does not return a server error.", j.port, j.health)}
+}
+
+// Upstream returns the address at which DEPLO can reach a container.
+func (e *Engine) Upstream(ctx context.Context, container string, port int) (string, error) {
+	if e.Network != "" {
+		return fmt.Sprintf("%s:%d", container, port), nil
+	}
+	out, err := Output(ctx, "docker", "port", container, fmt.Sprintf("%d/tcp", port))
+	if err != nil {
+		return "", err
+	}
+	addr, _, _ := strings.Cut(out, "\n")
+	if addr == "" {
+		return "", errors.New("container has no published port")
+	}
+	return addr, nil
+}
+
+// RemoveApp deletes every container and image belonging to an application.
+func (e *Engine) RemoveApp(ctx context.Context, appID int64, slug string) error {
+	// The image name is matched too, so another DEPLO installation on this host is left alone.
+	filter := "label=deplo.app=" + strconv.FormatInt(appID, 10)
+	names, err := Output(ctx, "docker", "ps", "-a", "--filter", filter, "--format", "{{.Names}}")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Fields(names) {
+		if !strings.HasPrefix(name, "deplo-"+slug+"-") {
+			continue
+		}
+		if _, err := Output(ctx, "docker", "rm", "-f", name); err != nil {
+			return err
+		}
+	}
+	images, err := Output(ctx, "docker", "images", "deplo/"+slug, "--format", "{{.Repository}}:{{.Tag}}")
+	if err != nil {
+		return err
+	}
+	for _, image := range strings.Fields(images) {
+		_, _ = Output(ctx, "docker", "rmi", image)
+	}
+	return nil
+}
+
+func (e *Engine) Env(sealed string) (map[string]string, error) {
+	env := map[string]string{}
+	if sealed == "" {
+		return env, nil
+	}
+	plain, err := e.Box.Open(sealed)
+	if err != nil {
+		return nil, err
+	}
+	return env, json.Unmarshal([]byte(plain), &env)
+}
+
+func (e *Engine) GitHubToken(ctx context.Context) string {
+	var sealed string
+	if e.DB.QueryRow(ctx, `SELECT value FROM settings WHERE key='github_token'`).Scan(&sealed) != nil {
+		return ""
+	}
+	token, _ := e.Box.Open(sealed)
+	return token
+}
+
+func (e *Engine) Activity(appID int64, appName, message string) {
+	e.exec(`INSERT INTO activity (app_id, app_name, message) VALUES ((SELECT id FROM apps WHERE id=$1), $2, $3)`, appID, appName, message)
+}
+
+func (e *Engine) remove(container string) {
+	_, _ = Output(context.Background(), "docker", "stop", "--time", "10", container)
+	_, _ = Output(context.Background(), "docker", "rm", "-f", container)
+}
+
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+func (e *Engine) line(id int64, line string) {
+	e.exec(`INSERT INTO logs (deployment_id, line) VALUES ($1, $2)`, id, ansi.ReplaceAllString(line, ""))
+}
+
+// exec writes bookkeeping that must be saved even after a deployment is cancelled.
+func (e *Engine) exec(sql string, args ...any) {
+	if _, err := e.DB.Exec(context.Background(), sql, args...); err != nil {
+		log.Printf("database write failed: %v", err)
+	}
+}
