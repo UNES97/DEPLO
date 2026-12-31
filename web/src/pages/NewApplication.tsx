@@ -77,7 +77,7 @@ export function NewApplication() {
     setForm({ ...form, image, name: named ? form.name : suggestion })
   }
   const pickService = (s: Service) => {
-    setForm({ ...defaults, image: s.image, port: s.port, volumes: s.volumes, name: s.name, healthTimeout: 180 })
+    setForm({ ...defaults, image: s.image, port: s.port, volumes: s.volumes, name: s.name, healthTimeout: 180, memoryMb: s.memoryMb ?? defaults.memoryMb })
     setEnv(toRows(s.env ?? {}))
     setNamed(true)
   }
