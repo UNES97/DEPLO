@@ -5,8 +5,11 @@ Self-hosted deployments from a Git repository or a Docker image.
 ## What works today
 
 **Deploying**
+- Smart setup: reads the repository first, fills in the port, lists the variables the code uses and offers to create its database
+- A failure doctor that names the cause (wrong port, missing variable, no database, out of memory) with a one-step fix
 - Public Git repositories over HTTPS, and private GitHub repositories with an access token
-- Builds from your Dockerfile, or without one for Node.js, Python, Go and static sites
+- Builds from your Dockerfile, or without one for Node.js, Next.js, Nuxt, Vite and other front ends, Python (FastAPI, Flask,
+  Django, Streamlit), Go and static sites
 - Ready-made Docker images and one-click services
 - Deploy on push and pull request previews, through a GitHub webhook
 - Live build logs, cancellation, rollback, restart, stop and start

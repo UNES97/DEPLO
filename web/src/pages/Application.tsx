@@ -172,10 +172,10 @@ function Summary({ app, deployments, previews }: Data) {
     <>
       {latest?.status === 'failed' && (
         <Alert
-          title={`Deployment #${latest.id} failed: ${latest.error}`}
-          detail={<>{latest.hint} {current && <span className="muted">Deployment #{current.id} is still serving traffic.</span>}</>}
+          title={`Deployment #${latest.id} failed: ${latest.diagnosis?.title ?? latest.error}`}
+          detail={<>{latest.diagnosis?.detail ?? latest.hint} {current && <span className="muted">Deployment #{current.id} is still serving traffic.</span>}</>}
         >
-          <Link className="button" to={`/deployments/${latest.id}`}>View build log</Link>
+          <Link className="button" to={`/deployments/${latest.id}`}>{latest.diagnosis?.fix ? 'Fix it' : 'View build log'}</Link>
         </Alert>
       )}
       {app.status === 'down' && (

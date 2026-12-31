@@ -48,11 +48,13 @@ type deployment struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	StartedAt     *time.Time `json:"startedAt"`
 	FinishedAt    *time.Time `json:"finishedAt"`
+	// Diagnosis explains a failure when its cause was recognised.
+	Diagnosis *deploy.Diagnosis `json:"diagnosis"`
 }
 
 const deploymentSelect = `SELECT d.id, d.app_id, a.name, d.status, d.trigger, d.commit_sha, d.commit_message,
 	d.error, d.hint, a.current_deployment_id IS NOT DISTINCT FROM d.id, d.image_removed,
-	d.created_at, d.started_at, d.finished_at
+	d.created_at, d.started_at, d.finished_at, d.diagnosis
 	FROM deployments d JOIN apps a ON a.id=d.app_id `
 
 func (s *Server) deployments(ctx context.Context, where string, args ...any) ([]deployment, error) {

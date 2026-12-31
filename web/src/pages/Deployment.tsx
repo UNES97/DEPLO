@@ -4,6 +4,7 @@ import { Check, ChevronRight, CircleX, Container, Download, Globe, HeartPulse, L
 import { api, type Deployment } from '../api'
 import { Commit } from '../components/apps'
 import { Logs } from '../components/logs'
+import { Doctor } from '../components/setup'
 import { Alert, deploymentLabel, duration, isActive, Loaded, PageHeader, StatusBadge, Time, useAction, useData, useDeploy, useTitle } from '../ui'
 
 export function DeploymentPage() {
@@ -116,7 +117,8 @@ function Detail({ initial }: { initial: Deployment }) {
       </PageHeader>
 
       <Stages d={d} lines={lines} />
-      {d.status === 'failed' && (
+      {d.status === 'failed' && <Doctor d={d} />}
+      {d.status === 'failed' && !d.diagnosis && (
         <Alert title={d.error} detail={<>{d.hint} <span className="muted">The previous live version, if any, was left running.</span></>} />
       )}
       {d.status === 'healthy' && !d.live && d.imageRemoved && (

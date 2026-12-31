@@ -94,7 +94,7 @@ func (s *Server) createDatabase(w http.ResponseWriter, r *http.Request) error {
 	if !deploy.ValidEngine(in.Engine) {
 		return bad("Choose PostgreSQL, MySQL or Redis.")
 	}
-	d := deploy.Database{Name: in.Name, Slug: deploy.Slug(in.Name), Engine: in.Engine, Password: secret.Token()}
+	d := deploy.Database{Name: in.Name, Slug: deploy.Slug(in.Name) + s.Engine.Suffix(), Engine: in.Engine, Password: secret.Token()}
 	err := s.DB.QueryRow(r.Context(), `INSERT INTO databases (name, slug, engine, password) VALUES ($1,$2,$3,$4) RETURNING id`,
 		d.Name, d.Slug, d.Engine, s.Engine.Box.Seal(d.Password)).Scan(&d.ID)
 	if uniqueViolation(err, "databases_slug_key") {

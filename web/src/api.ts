@@ -15,6 +15,20 @@ export type Deployment = {
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
+  diagnosis: { title: string; detail: string; fix: '' | 'port' | 'memory' | 'timeout' | 'env' | 'database'; name: string; value: string } | null
+}
+
+/** What DEPLO understood about a repository before building it. */
+export type Plan = {
+  framework: string
+  port: number
+  memoryMb: number
+  healthTimeout: number
+  healthPath: string
+  database: '' | 'postgres' | 'mysql' | 'redis'
+  env: { name: string; example: string; optional: boolean }[]
+  notes: string[]
+  supported: boolean
 }
 
 export type AppSettings = {

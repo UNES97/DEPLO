@@ -69,6 +69,7 @@ ALTER TABLE apps ADD COLUMN IF NOT EXISTS webhook_secret text NOT NULL DEFAULT '
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_of bigint REFERENCES apps(id) ON DELETE CASCADE;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_pr int NOT NULL DEFAULT 0;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS stopped boolean NOT NULL DEFAULT false;
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS diagnosis jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS apps_domain ON apps (domain) WHERE domain <> '';
 
 -- A push that arrives while a deployment runs waits its turn instead of being lost.

@@ -5,6 +5,7 @@ import { siDocker } from 'simple-icons'
 import { api, type AppSettings } from '../api'
 import { AdvancedFields, defaults, EnvEditor, PortField, StorageFields, toEnv, toRows, type Variable } from '../components/forms'
 import { BrandIcon, GitHubIcon, repoName, RepoIcon, sourceName } from '../components/icons'
+import { createDatabaseFor, PlanSummary, useInspection } from '../components/setup'
 import { services, type Service } from '../services'
 import { Loaded, PageHeader, useAction, useData, useTitle } from '../ui'
 
@@ -61,7 +62,21 @@ export function NewApplication() {
   const [form, setForm] = useState<AppSettings>(defaults)
   const [env, setEnv] = useState<Variable[]>([])
   const [named, setNamed] = useState(false)
+  const [database, setDatabase] = useState(true)
+  const [progress, setProgress] = useState('')
   useTitle('New application')
+
+  const inspection = useInspection(form.image ? '' : form.repoUrl, form.branch, (plan) => {
+    if (!plan.supported) return
+    setForm((f) => ({ ...f, port: plan.port, memoryMb: plan.memoryMb, healthPath: plan.healthPath, healthTimeout: plan.healthTimeout }))
+    // Names the code reads are offered as empty rows; anything already typed is kept.
+    setEnv((rows) => {
+      const typed = rows.filter((r) => r.value)
+      return [...typed, ...plan.env.filter((e) => !e.optional && !typed.some((r) => r.key === e.name)).map((e) => ({ key: e.name, value: '' }))]
+    })
+    setDatabase(true)
+  })
+  const plan = inspection.plan
 
   const sourceKey = (params.get('source') ?? 'git') as keyof typeof sources
   const isImage = sourceKey !== 'git'
@@ -91,7 +106,14 @@ export function NewApplication() {
   const create = (e: FormEvent) => {
     e.preventDefault()
     run(async () => {
-      const variables = toEnv(env)
+      // Empty rows are suggestions that were not filled in.
+      let variables = toEnv(env.filter((r) => r.value !== ''))
+      if (plan?.database && database && !isImage) {
+        setProgress('Creating the database…')
+        const values = await createDatabaseFor(form.name, plan.database, plan.env.map((h) => h.name))
+        variables = { ...values, ...variables }
+      }
+      setProgress('Creating…')
       const { id } = await api<{ id: number }>('/apps', 'POST', form)
       try {
         if (Object.keys(variables).length) await api(`/apps/${id}/env`, 'PUT', variables)
@@ -154,6 +176,7 @@ export function NewApplication() {
                       placeholder="https://github.com/owner/repository…" value={form.repoUrl} onChange={(e) => pick(e.target.value)} />
                   </span>
                 </label>
+                <PlanSummary {...inspection} database={database} onDatabase={setDatabase} />
                 {github.data && !github.data.login && (
                   <Link to="/settings" className="connect-hint">
                     <GitHubIcon size={20} />
@@ -187,6 +210,12 @@ export function NewApplication() {
               <section className="panel step">
                 <h2><span className="step-mark">3</span> Environment variables <small>Optional</small></h2>
                 <EnvEditor rows={env} onChange={setEnv} />
+                {!isImage && plan && plan.env.some((e) => e.optional) && (
+                  <details className="optional-env">
+                    <summary>{plan.env.filter((e) => e.optional).length} more have defaults in the code and can be left out</summary>
+                    <p className="mono">{plan.env.filter((e) => e.optional).map((e) => e.name).join(', ')}</p>
+                  </details>
+                )}
               </section>
             </>
           )}
@@ -201,7 +230,7 @@ export function NewApplication() {
             <dd className="mono">{address}</dd>
           </dl>
           <button className="primary wide" disabled={busy || !ready}>
-            <Rocket size={16} aria-hidden="true" /> {busy ? 'Creating…' : 'Create and deploy'}
+            <Rocket size={16} aria-hidden="true" /> {busy ? progress || 'Creating…' : 'Create and deploy'}
           </button>
           <p className="notice">
             <ShieldAlert size={15} aria-hidden="true" />

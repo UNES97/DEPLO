@@ -346,6 +346,32 @@ func TestImageApplicationIsPulledNotBuilt(t *testing.T) {
 	}
 }
 
+func TestAnotherInstallationIsLeftAlone(t *testing.T) {
+	h := newHarness(t)
+	// Containers with look-alike names that this installation never recorded.
+	f, err := os.OpenFile(h.log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintln(f, "docker run -d --name deplo-web-999")
+	f.Close()
+	h.e.Instance = "abc123"
+	h.deploy()
+	second := h.deploy()
+	if h.ran("docker rm -f deplo-web-999") {
+		t.Fatal("removed a container it did not create")
+	}
+	if got := h.value(`SELECT container || ' ' || image FROM deployments WHERE id=$1`, second); got != fmt.Sprintf("deplo-web-%d-abc123 deplo/web:%d-abc123", second, second) {
+		t.Fatalf("names should carry the installation id: %s", got)
+	}
+	if err := h.e.RemoveApp(h.ctx, h.appID, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if h.ran("docker rm -f deplo-web-999") {
+		t.Fatal("deleting removed a container it did not create")
+	}
+}
+
 func TestAppLimitsAreApplied(t *testing.T) {
 	h := newHarness(t)
 	h.exec(`UPDATE apps SET memory_mb=1024`)

@@ -34,6 +34,9 @@ type Engine struct {
 	Network string
 	// BackupDir is where database backups are written.
 	BackupDir string
+	// Instance is a short id unique to this installation. It keeps the names of containers,
+	// images and volumes apart when several installations share one Docker host.
+	Instance string
 
 	wake    chan struct{}
 	mu      sync.Mutex
@@ -55,6 +58,8 @@ const keepImages = 5
 type failure struct {
 	err  error
 	hint string
+	// symptoms is filled in when a container was started, for the diagnosis.
+	symptoms Symptoms
 }
 
 func (f failure) Error() string { return f.err.Error() }
@@ -157,6 +162,9 @@ func (e *Engine) next(parent context.Context) bool {
 		message = strings.ToUpper(message[:1]) + message[1:]
 		e.line(j.id, message)
 		e.exec(`UPDATE deployments SET status=$2, error=$3, hint=$4, finished_at=now() WHERE id=$1`, j.id, status, message, hint)
+		if status == "failed" {
+			e.diagnose(j, f.symptoms)
+		}
 		e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d %s", j.id, status))
 		if status == "failed" {
 			e.notifyDeployment(j, false, message)
@@ -164,6 +172,31 @@ func (e *Engine) next(parent context.Context) bool {
 	}
 	e.pruneImages(context.Background(), j.appID)
 	return true
+}
+
+// diagnose looks for a known cause in the log and records it with the deployment.
+func (e *Engine) diagnose(j job, s Symptoms) {
+	rows, err := e.DB.Query(context.Background(), `SELECT line FROM logs WHERE deployment_id=$1 ORDER BY id DESC LIMIT 200`, j.id)
+	if err != nil {
+		log.Printf("reading logs: %v", err)
+		return
+	}
+	if s.Log, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		log.Printf("reading logs: %v", err)
+		return
+	}
+	if s.Port == 0 {
+		s.Port, s.MemoryMB = j.port, j.memoryMB
+	}
+	// Without a started container there is nothing to say about ports.
+	var started bool
+	_ = e.DB.QueryRow(context.Background(), `SELECT container<>'' FROM deployments WHERE id=$1`, j.id).Scan(&started)
+	if !started {
+		s.Port = 0
+	}
+	if d := Diagnose(s); d != nil {
+		e.exec(`UPDATE deployments SET diagnosis=$2 WHERE id=$1`, j.id, d)
+	}
 }
 
 // pruneImages removes images of failed deployments and of versions too old to roll back to.
@@ -194,6 +227,37 @@ func (e *Engine) pruneImages(ctx context.Context, appID int64) {
 	}
 }
 
+// Suffix ends the names of everything this installation creates.
+func (e *Engine) Suffix() string {
+	if e.Instance == "" {
+		return ""
+	}
+	return "-" + e.Instance
+}
+
+// recorded returns the values of a deployments column that belong to an application and still exist in Docker.
+// Cleanup only ever removes what this installation wrote down.
+func (e *Engine) recorded(ctx context.Context, appID int64, column string, existing ...string) ([]string, error) {
+	rows, err := e.DB.Query(ctx, `SELECT DISTINCT `+column+` FROM deployments WHERE app_id=$1 AND `+column+`<>''`, appID)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out, err := Output(ctx, "docker", existing...)
+	if err != nil {
+		return nil, err
+	}
+	present := strings.Fields(out)
+	return slices.DeleteFunc(names, func(n string) bool { return !slices.Contains(present, n) }), nil
+}
+
+func (e *Engine) containers(ctx context.Context, appID int64) ([]string, error) {
+	return e.recorded(ctx, appID, "container", "ps", "-a", "--format", "{{.Names}}")
+}
+
 // Cancel stops a queued or running deployment. It reports false if it already finished.
 func (e *Engine) Cancel(ctx context.Context, id int64) (bool, error) {
 	e.mu.Lock()
@@ -212,7 +276,7 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 	if j.trigger == "rollback" {
 		logf("Reusing image " + j.image)
 		if _, err := Output(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", j.image); err != nil {
-			return failure{errors.New("the image for that version no longer exists"), "Deploy the commit again instead."}
+			return failure{err: errors.New("the image for that version no longer exists"), hint: "Deploy the commit again instead."}
 		}
 	} else {
 		image, err := e.build(ctx, j, logf)
@@ -222,15 +286,31 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 		j.image = image
 	}
 
-	container := fmt.Sprintf("deplo-%s-%d", j.slug, j.id)
+	container := fmt.Sprintf("deplo-%s-%d%s", j.slug, j.id, e.Suffix())
 	if _, err := e.DB.Exec(ctx, `UPDATE deployments SET status='deploying', image=$2, container=$3, port=$4 WHERE id=$1`,
 		j.id, j.image, container, j.port); err != nil {
 		return err
 	}
 	if err := e.start(ctx, j, container, logf); err != nil {
+		// Look at the container before removing it.
+		symptoms := Symptoms{Port: j.port, MemoryMB: j.memoryMB}
+		look, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if table, execErr := Output(look, "docker", "exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6"); execErr == nil {
+			symptoms.Listening = parseListeners(table)
+		}
+		oom, _ := Output(look, "docker", "inspect", "--format", "{{.State.OOMKilled}}", container)
+		symptoms.OOM = oom == "true"
+		state, _ := Output(look, "docker", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", container)
+		symptoms.Running, symptoms.Timeout = state == "true 0", j.healthTimeout
 		logf("--- Last output from the new container ---")
-		_ = Stream(context.Background(), nil, logf, "docker", "logs", "--tail", "50", container)
+		_ = Stream(look, nil, logf, "docker", "logs", "--tail", "50", container)
 		e.remove(container)
+		var f failure
+		if errors.As(err, &f) {
+			f.symptoms = symptoms
+			return f
+		}
 		return err
 	}
 
@@ -256,10 +336,12 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 		return err
 	}
 	logf("Deployment is live")
-	old, _ := Output(context.Background(), "docker", "ps", "-a", "--filter", "label=deplo.app="+strconv.FormatInt(j.appID, 10),
-		"--filter", "label=deplo.managed=true", "--format", "{{.Names}}")
-	for _, name := range strings.Fields(old) {
-		if name != container && strings.HasPrefix(name, "deplo-"+j.slug+"-") {
+	old, err := e.containers(context.Background(), j.appID)
+	if err != nil {
+		log.Printf("listing old containers: %v", err)
+	}
+	for _, name := range old {
+		if name != container {
 			e.remove(name)
 		}
 	}
@@ -298,14 +380,64 @@ func (e *Engine) Control(ctx context.Context, appID int64, action string) error 
 func (e *Engine) pull(ctx context.Context, j job, logf func(string)) (string, error) {
 	logf("Pulling image " + j.appImage)
 	if err := Stream(ctx, nil, logf, "docker", "pull", j.appImage); err != nil {
-		return "", failure{errors.New("could not download the image"), "Check the image name and tag, and that the registry is public."}
+		return "", failure{err: errors.New("could not download the image"), hint: "Check the image name and tag, and that the registry is public."}
 	}
-	image := fmt.Sprintf("deplo/%s:%d", j.slug, j.id)
+	image := fmt.Sprintf("deplo/%s:%d%s", j.slug, j.id, e.Suffix())
 	if _, err := Output(ctx, "docker", "tag", j.appImage, image); err != nil {
 		return "", err
 	}
 	e.exec(`UPDATE deployments SET commit_message=$2 WHERE id=$1`, j.id, j.appImage)
 	return image, nil
+}
+
+// Clone fetches the newest commit of a repository into dir, using the GitHub token for github.com.
+func (e *Engine) Clone(ctx context.Context, repository, branch, dir string, logf func(string)) error {
+	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https"}
+	config := [][2]string{{"credential.helper", ""}}
+	if u, err := url.Parse(repository); err == nil && strings.EqualFold(u.Host, "github.com") {
+		if token := e.GitHubToken(ctx); token != "" {
+			auth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+			config = append(config, [2]string{"http.https://github.com/.extraheader", "Authorization: Basic " + auth})
+		}
+	}
+	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(config)))
+	for i, kv := range config {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
+	}
+
+	args := []string{"clone", "--depth", "1"}
+	if branch != "" {
+		args = append(args, "--branch", branch)
+	}
+	if err := Stream(ctx, env, logf, "git", append(args, "--", repository, dir)...); err != nil {
+		return failure{err: errors.New("could not clone the repository"),
+			hint: "Check the URL and branch. For a private repository, connect GitHub in Settings with a token that can read it."}
+	}
+	return nil
+}
+
+// publicEnv writes the variables a front-end build bakes into its files. They are public by design.
+func (e *Engine) publicEnv(sealed, root string) error {
+	env, err := e.Env(sealed)
+	if err != nil {
+		return nil
+	}
+	var lines strings.Builder
+	for k, v := range env {
+		if strings.HasPrefix(k, "VITE_") || strings.HasPrefix(k, "REACT_APP_") || strings.HasPrefix(k, "NEXT_PUBLIC_") || strings.HasPrefix(k, "PUBLIC_") {
+			fmt.Fprintf(&lines, "%s=%s\n", k, v)
+		}
+	}
+	if lines.Len() == 0 {
+		return nil
+	}
+	// os.Root refuses to write through a link that leaves the clone.
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.WriteFile(".env.production.local", []byte(lines.String()), 0o600)
 }
 
 func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, error) {
@@ -319,27 +451,9 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 	defer os.RemoveAll(dir)
 	src := filepath.Join(dir, "src")
 
-	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https"}
-	config := [][2]string{{"credential.helper", ""}}
-	if u, err := url.Parse(j.repo); err == nil && strings.EqualFold(u.Host, "github.com") {
-		if token := e.GitHubToken(ctx); token != "" {
-			auth := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
-			config = append(config, [2]string{"http.https://github.com/.extraheader", "Authorization: Basic " + auth})
-		}
-	}
-	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(config)))
-	for i, kv := range config {
-		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
-	}
-
-	args := []string{"clone", "--depth", "1"}
-	if j.branch != "" {
-		args = append(args, "--branch", j.branch)
-	}
 	logf("Cloning " + j.repo)
-	if err := Stream(ctx, env, logf, "git", append(args, "--", j.repo, src)...); err != nil {
-		return "", failure{errors.New("could not clone the repository"),
-			"Check the URL and branch. For a private repository, connect GitHub in Settings with a token that can read it."}
+	if err := e.Clone(ctx, j.repo, j.branch, src, logf); err != nil {
+		return "", err
 	}
 	info, err := Output(ctx, "git", "-C", src, "log", "-1", "--format=%H%n%s")
 	if err != nil {
@@ -355,35 +469,38 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 	file, err := filepath.EvalSymlinks(filepath.Join(root, j.dockerfile))
 	rel, relErr := filepath.Rel(root, file)
 	if err != nil || relErr != nil || !filepath.IsLocal(rel) {
-		kind, generated := "", ""
-		if j.dockerfile == "Dockerfile" {
-			kind, generated = detect(root, j.port)
+		plan, err := Analyze(root, j.dockerfile)
+		if err != nil {
+			return "", err
 		}
-		if kind == "" {
-			return "", failure{fmt.Errorf("no Dockerfile found at %s in the repository", j.dockerfile),
-				"Add a Dockerfile to the repository or change the Dockerfile path in the application settings."}
+		if plan.Generated == "" {
+			return "", failure{err: fmt.Errorf("no Dockerfile found at %s in the repository", j.dockerfile),
+				hint: "Add a Dockerfile to the repository or change the Dockerfile path in the application settings."}
 		}
-		logf("No Dockerfile found. This looks like " + kind + ", so DEPLO will build it with:")
-		for _, line := range strings.Split(strings.TrimSpace(generated), "\n") {
+		logf("No Dockerfile found. This looks like " + plan.Framework + ", so DEPLO will build it with:")
+		for _, line := range strings.Split(strings.TrimSpace(plan.Generated), "\n") {
 			logf("    " + line)
 		}
 		// The repository history must not end up inside the image.
 		if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
 			return "", err
 		}
+		if err := e.publicEnv(j.env, root); err != nil {
+			return "", err
+		}
 		file = filepath.Join(dir, "Dockerfile.generated")
-		if err := os.WriteFile(file, []byte(generated), 0o600); err != nil {
+		if err := os.WriteFile(file, []byte(plan.Generated), 0o600); err != nil {
 			return "", err
 		}
 	}
 
-	image := fmt.Sprintf("deplo/%s:%d", j.slug, j.id)
+	image := fmt.Sprintf("deplo/%s:%d%s", j.slug, j.id, e.Suffix())
 	logf("Building image " + image)
 	err = Stream(ctx, nil, logf, "docker", "build", "--progress=plain",
 		"--label", "deplo.app="+strconv.FormatInt(j.appID, 10), "-t", image, "-f", file, root)
 	if err != nil {
-		return "", failure{errors.New("the Docker build failed"),
-			"Find the first ERROR line in the build log. Running docker build locally usually reproduces it."}
+		return "", failure{err: errors.New("the Docker build failed"),
+			hint: "Find the first ERROR line in the build log. Running docker build locally usually reproduces it."}
 	}
 	return image, nil
 }
@@ -391,7 +508,7 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 func (e *Engine) start(ctx context.Context, j job, container string, logf func(string)) error {
 	env, err := e.Env(j.env)
 	if err != nil {
-		return failure{errors.New("could not decrypt environment variables"), "The secret key changed. Save the variables again."}
+		return failure{err: errors.New("could not decrypt environment variables"), hint: "The secret key changed. Save the variables again."}
 	}
 	if _, ok := env["PORT"]; !ok {
 		env["PORT"] = strconv.Itoa(j.port)
@@ -418,9 +535,9 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 		args = append(args, "-p", fmt.Sprintf("127.0.0.1::%d", j.port))
 	}
 	for _, path := range j.volumes {
-		name := volumeName(j.slug, path)
+		name := volumeName(j.slug, path) + e.Suffix()
 		if _, err := Output(ctx, "docker", "volume", "create", "--label", "deplo.app="+strconv.FormatInt(j.appID, 10), name); err != nil {
-			return failure{fmt.Errorf("could not create storage for %s: %w", path, err), ""}
+			return failure{err: fmt.Errorf("could not create storage for %s: %w", path, err)}
 		}
 		args = append(args, "-v", name+":"+path)
 		logf("Keeping files in " + path)
@@ -428,20 +545,20 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 	e.warnUnsaved(ctx, j, logf)
 	logf("Starting container " + container)
 	if _, err := Output(ctx, "docker", append(args, j.image)...); err != nil {
-		return failure{fmt.Errorf("could not start the container: %w", err), "Check that the image defines a start command."}
+		return failure{err: fmt.Errorf("could not start the container: %w", err), hint: "Check that the image defines a start command."}
 	}
 
 	addr, err := e.Upstream(ctx, container, j.port)
 	if err != nil {
-		return failure{errors.New("the container stopped immediately"), "Read the container output below for the cause."}
+		return failure{err: errors.New("the container stopped immediately"), hint: "Read the container output below for the cause."}
 	}
 	logf(fmt.Sprintf("Waiting for a response on port %d%s", j.port, j.health))
 	client := http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for deadline := time.Now().Add(time.Duration(j.healthTimeout) * time.Second); time.Now().Before(deadline); {
 		state, err := Output(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", container)
 		if err != nil || state != "true 0" {
-			return failure{errors.New("the application exited during startup"),
-				"Read the container output below. Missing environment variables are a common cause."}
+			return failure{err: errors.New("the application exited during startup"),
+				hint: "Read the container output below. Missing environment variables are a common cause."}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+j.health, nil)
 		if err != nil {
@@ -460,8 +577,8 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 		case <-time.After(time.Second):
 		}
 	}
-	return failure{fmt.Errorf("the health check did not pass within %d seconds", j.healthTimeout),
-		fmt.Sprintf("Make sure the app listens on 0.0.0.0:%d (not localhost) and that %s does not return a server error.", j.port, j.health)}
+	return failure{err: fmt.Errorf("the health check did not pass within %d seconds", j.healthTimeout),
+		hint: fmt.Sprintf("Make sure the app listens on 0.0.0.0:%d (not localhost) and that %s does not return a server error.", j.port, j.health)}
 }
 
 func volumeName(slug, path string) string {
@@ -500,33 +617,30 @@ func (e *Engine) Upstream(ctx context.Context, container string, port int) (stri
 
 // RemoveApp deletes every container and image belonging to an application.
 func (e *Engine) RemoveApp(ctx context.Context, appID int64, slug string) error {
-	// The image name is matched too, so another DEPLO installation on this host is left alone.
-	filter := "label=deplo.app=" + strconv.FormatInt(appID, 10)
-	names, err := Output(ctx, "docker", "ps", "-a", "--filter", filter, "--format", "{{.Names}}")
+	// The names come from this installation's records, so another one on the same host is left alone.
+	containers, err := e.containers(ctx, appID)
 	if err != nil {
 		return err
 	}
-	for _, name := range strings.Fields(names) {
-		if !strings.HasPrefix(name, "deplo-"+slug+"-") {
-			continue
-		}
+	for _, name := range containers {
 		if _, err := Output(ctx, "docker", "rm", "-f", name); err != nil {
 			return err
 		}
 	}
-	images, err := Output(ctx, "docker", "images", "deplo/"+slug, "--format", "{{.Repository}}:{{.Tag}}")
+	images, err := e.recorded(ctx, appID, "image", "images", "--format", "{{.Repository}}:{{.Tag}}")
 	if err != nil {
 		return err
 	}
-	for _, image := range strings.Fields(images) {
+	for _, image := range images {
 		_, _ = Output(ctx, "docker", "rmi", image)
 	}
+	filter := "label=deplo.app=" + strconv.FormatInt(appID, 10)
 	volumes, err := Output(ctx, "docker", "volume", "ls", "--filter", filter, "--format", "{{.Name}}")
 	if err != nil {
 		return err
 	}
 	for _, name := range strings.Fields(volumes) {
-		if strings.HasPrefix(name, "deplo-"+slug+"-") {
+		if strings.HasPrefix(name, "deplo-"+slug+"-") && strings.HasSuffix(name, e.Suffix()) {
 			if _, err := Output(ctx, "docker", "volume", "rm", name); err != nil {
 				return err
 			}
@@ -568,7 +682,12 @@ func (e *Engine) remove(container string) {
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 func (e *Engine) line(id int64, line string) {
-	e.exec(`INSERT INTO logs (deployment_id, line) VALUES ($1, $2)`, id, ansi.ReplaceAllString(line, ""))
+	line = ansi.ReplaceAllString(line, "")
+	// A single enormous line, such as a dumped SQL file, would make the log unreadable.
+	if len(line) > 4000 {
+		line = strings.ToValidUTF8(line[:4000], "") + " … (line shortened)"
+	}
+	e.exec(`INSERT INTO logs (deployment_id, line) VALUES ($1, $2)`, id, line)
 }
 
 // exec writes bookkeeping that must be saved even after a deployment is cancelled.

@@ -46,6 +46,12 @@ func main() {
 
 	engine := deploy.NewEngine(pool, box, os.Getenv("DEPLO_DOCKER_NETWORK"))
 	engine.BackupDir = env("DEPLO_BACKUP_DIR", "backups")
+	// The first start picks the id that keeps this installation's Docker names apart.
+	err = pool.QueryRow(ctx, `INSERT INTO settings VALUES ('instance', $1) ON CONFLICT (key) DO UPDATE SET key='instance' RETURNING value`,
+		secret.Token()[:6]).Scan(&engine.Instance)
+	if err != nil {
+		log.Fatalf("reading the installation id: %v", err)
+	}
 	if err := engine.Recover(ctx); err != nil {
 		log.Fatalf("recovering deployments: %v", err)
 	}

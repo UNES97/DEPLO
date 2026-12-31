@@ -433,6 +433,14 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .integration-form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
 .badge .dot { width: 8px; height: 8px; }
 .webhook { margin-top: 4px; }
+.doctor { display: flex; gap: 14px; margin: 0 0 18px; padding: 18px; border: 1px solid var(--accent); border-radius: 10px; background: var(--surface); }
+.doctor > svg { color: var(--accent); margin-top: 1px; }
+.doctor form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.doctor form input { flex: 1; min-width: 220px; max-width: 360px; }
+.callout .toggle { margin: 12px 0 0; }
+.optional-env { margin-top: 14px; color: var(--muted); font-size: 13px; }
+.optional-env summary { cursor: pointer; }
+.optional-env p { margin-top: 6px; overflow-wrap: anywhere; }
 
 /* Onboarding */
 .onboarding { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }

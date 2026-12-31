@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,48 @@ func ValidEngine(name string) bool { _, ok := databaseEngines[name]; return ok }
 
 // Restorable reports whether DEPLO can load a backup back into this kind of database.
 func Restorable(engine string) bool { return databaseEngines[engine].restore != "" }
+
+// Variables returns values for the names an application reads, such as DB_HOST or DATABASE_URL.
+// With no recognised name, the connection string is offered under its usual one.
+func (d Database) Variables(names []string) map[string]string {
+	engine := databaseEngines[d.Engine]
+	name := "app"
+	values := map[string]string{}
+	for _, n := range names {
+		prefix := map[string]string{"postgres": `POSTGRES_?|PG`, "mysql": `MYSQL_`, "redis": `REDIS_`}[d.Engine]
+		if d.Engine != "redis" {
+			prefix += `|DB_|DATABASE_`
+		}
+		m := regexp.MustCompile(`^(?:` + prefix + `)(URL|URI|HOST|PORT|USER|USERNAME|PASSWORD|PASS|NAME|DATABASE|DB)$`).FindStringSubmatch(n)
+		if m == nil {
+			continue
+		}
+		switch m[1] {
+		case "URL", "URI":
+			values[n] = d.URL()
+		case "HOST":
+			values[n] = d.Container()
+		case "PORT":
+			values[n] = strconv.Itoa(engine.port)
+		case "USER", "USERNAME":
+			values[n] = engine.user
+		case "PASSWORD", "PASS":
+			values[n] = d.Password
+		default:
+			if d.Engine != "redis" {
+				values[n] = name
+			}
+		}
+	}
+	if len(values) == 0 {
+		usual := "DATABASE_URL"
+		if d.Engine == "redis" {
+			usual = "REDIS_URL"
+		}
+		values[usual] = d.URL()
+	}
+	return values
+}
 
 // URL is the connection string applications use. The host name only resolves on the shared Docker network.
 func (d Database) URL() string {
