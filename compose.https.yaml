@@ -1,0 +1,12 @@
+# Serves custom domains over HTTPS with automatic Let's Encrypt certificates.
+# Use on a server with a public IP: docker compose -f compose.yaml -f compose.https.yaml up -d
+services:
+  deplo:
+    environment:
+      DEPLO_ACME_EMAIL: ${DEPLO_ACME_EMAIL:?Set DEPLO_ACME_EMAIL in .env}
+      # Serves DEPLO itself on this domain, which GitHub needs to reach for deploy on push.
+      DEPLO_PANEL_DOMAIN: ${DEPLO_PANEL_DOMAIN:-}
+      DEPLO_PUBLIC_IP: ${DEPLO_PUBLIC_IP:-}
+    ports:
+      - "80:8880"
+      - "443:8443"

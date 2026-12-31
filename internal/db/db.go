@@ -26,6 +26,8 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		}
 		time.Sleep(time.Second)
 	}
-	_, err = pool.Exec(ctx, schema)
+	// The lock stops two processes from creating the same tables at once. It is released
+	// with the implicit transaction that wraps these statements.
+	_, err = pool.Exec(ctx, "SELECT pg_advisory_xact_lock(724001);\n"+schema)
 	return pool, err
 }

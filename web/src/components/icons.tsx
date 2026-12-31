@@ -1,5 +1,5 @@
 import { GitBranch } from 'lucide-react'
-import { siBitbucket, siGithub, siGitlab } from 'simple-icons'
+import { siBitbucket, siDocker, siGithub, siGitlab } from 'simple-icons'
 
 const hosts = { 'github.com': siGithub, 'gitlab.com': siGitlab, 'bitbucket.org': siBitbucket }
 
@@ -21,11 +21,14 @@ export function BrandIcon({ path, size = 16 }: { path: string; size?: number }) 
 
 export const GitHubIcon = ({ size }: { size?: number }) => <BrandIcon path={siGithub.path} size={size} />
 
-/** The mark of the service hosting a repository, or a generic branch. */
-export function RepoIcon({ url, size = 16 }: { url: string; size?: number }) {
+/** The mark of the service hosting a repository, Docker for an image, or a generic branch. */
+export function RepoIcon({ url, image, size = 16 }: { url: string; image?: string; size?: number }) {
+  if (image) return <BrandIcon path={siDocker.path} size={size} />
   const brand = hosts[parse(url)?.host as keyof typeof hosts]
   return brand ? <BrandIcon path={brand.path} size={size} /> : <GitBranch size={size} aria-hidden="true" />
 }
+
+export const sourceName = (app: { repoUrl: string; image: string }) => app.image || repoName(app.repoUrl)
 
 export function repoName(url: string) {
   return parse(url)?.pathname.replace(/^\/|\.git$|\/$/g, '') || url

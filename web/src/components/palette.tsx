@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { Activity, Boxes, ExternalLink, LayoutDashboard, Play, Plus, Search, Settings, SunMoon } from 'lucide-react'
+import { Activity, Boxes, Database, ExternalLink, LayoutDashboard, Play, Plus, Search, Settings, SunMoon } from 'lucide-react'
 import { api, type App } from '../api'
 import { useDeploy } from '../ui'
 import { RepoIcon } from './icons'
@@ -26,7 +26,7 @@ export function Palette({ open, onClose, onToggleTheme }: { open: boolean; onClo
   const go = (path: string) => () => navigate(path)
   const icon = { size: 16, 'aria-hidden': true } as const
   const commands: Command[] = [
-    ...apps.map((a) => ({ group: 'Applications', label: a.name, icon: <RepoIcon url={a.repoUrl} />, run: go(`/apps/${a.id}`) })),
+    ...apps.map((a) => ({ group: 'Applications', label: a.name, icon: <RepoIcon url={a.repoUrl} image={a.image} />, run: go(`/apps/${a.id}`) })),
     ...apps.map((a) => ({ group: 'Actions', label: `Deploy ${a.name}`, icon: <Play {...icon} />, run: () => void deploy(a.id) })),
     ...apps.filter((a) => a.current).map((a) => ({
       group: 'Actions', label: `Visit ${a.name}`, icon: <ExternalLink {...icon} />, run: () => void window.open(a.url, '_blank', 'noreferrer'),
@@ -35,6 +35,7 @@ export function Palette({ open, onClose, onToggleTheme }: { open: boolean; onClo
     { group: 'Actions', label: 'Switch theme', icon: <SunMoon {...icon} />, run: onToggleTheme },
     { group: 'Go to', label: 'Overview', icon: <LayoutDashboard {...icon} />, run: go('/') },
     { group: 'Go to', label: 'Applications list', icon: <Boxes {...icon} />, run: go('/apps') },
+    { group: 'Go to', label: 'Databases', icon: <Database {...icon} />, run: go('/databases') },
     { group: 'Go to', label: 'Activity', icon: <Activity {...icon} />, run: go('/activity') },
     { group: 'Go to', label: 'Settings', icon: <Settings {...icon} />, run: go('/settings') },
   ]

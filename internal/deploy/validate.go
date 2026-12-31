@@ -3,8 +3,10 @@ package deploy
 import (
 	"errors"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -25,7 +27,21 @@ type App struct {
 	MemoryMB   int    `json:"memoryMb"`
 	// HealthTimeout is how many seconds a new version has to pass its health check.
 	HealthTimeout int `json:"healthTimeout"`
+	// Image, when set, is a ready-made Docker image that is run instead of building a repository.
+	Image string `json:"image"`
+	// Volumes are folders inside the container whose contents survive deployments.
+	Volumes    []string `json:"volumes"`
+	Domain     string   `json:"domain"`
+	AutoDeploy bool     `json:"autoDeploy"`
+	Previews   bool     `json:"previews"`
+	// PreviewEnv gives pull request previews the same environment variables as this application.
+	PreviewEnv bool `json:"previewEnv"`
 }
+
+var (
+	imageRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9._\-/:]{0,199}(@sha256:[a-f0-9]{64})?$`)
+	domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+)
 
 // Normalize trims input, fills defaults and rejects values that are unsafe to pass to git or Docker.
 func (a *App) Normalize() error {
@@ -34,6 +50,23 @@ func (a *App) Normalize() error {
 	a.Branch = strings.TrimSpace(a.Branch)
 	a.Dockerfile = strings.TrimSpace(a.Dockerfile)
 	a.HealthPath = strings.TrimSpace(a.HealthPath)
+	a.Image = strings.TrimSpace(a.Image)
+	a.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a.Domain), "."))
+	if a.Domain != "" && (!domainRe.MatchString(a.Domain) || len(a.Domain) > 253) {
+		return errors.New("domain must look like app.example.com, without https:// or a path")
+	}
+	volumes := []string{}
+	for _, v := range a.Volumes {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		v = path.Clean(v)
+		if !path.IsAbs(v) || v == "/" || strings.ContainsAny(v, ":,\r\n\x00") || slices.Contains(volumes, v) {
+			return errors.New("each storage folder must be a different absolute path such as /app/uploads")
+		}
+		volumes = append(volumes, v)
+	}
+	a.Volumes = volumes
 	if a.Dockerfile == "" {
 		a.Dockerfile = "Dockerfile"
 	}
@@ -55,9 +88,16 @@ func (a *App) Normalize() error {
 	if Slug(a.Name) == "" || len(a.Name) > 60 {
 		return errors.New("name must be 1 to 60 characters and contain a letter or number")
 	}
-	u, err := url.Parse(a.RepoURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-		return errors.New("repository URL must start with https:// and must not contain credentials")
+	if a.Image != "" {
+		if !imageRe.MatchString(a.Image) {
+			return errors.New("image must be a name such as nginx:alpine or ghcr.io/owner/app:1.0")
+		}
+		a.RepoURL, a.Branch, a.AutoDeploy, a.Previews = "", "", false, false
+	} else {
+		u, err := url.Parse(a.RepoURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return errors.New("repository URL must start with https:// and must not contain credentials")
+		}
 	}
 	if a.Branch != "" && !branchRe.MatchString(a.Branch) {
 		return errors.New("branch name contains unsupported characters")

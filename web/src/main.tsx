@@ -17,6 +17,7 @@ import { Overview } from './pages/Overview'
 import { Applications } from './pages/Applications'
 import { NewApplication } from './pages/NewApplication'
 import { Application } from './pages/Application'
+import { DatabasePage, Databases } from './pages/Databases'
 import { DeploymentPage } from './pages/Deployment'
 import { Activity, Settings } from './pages/System'
 import { applyTheme, useTheme, type Theme } from './theme'
@@ -45,6 +46,8 @@ function Shell() {
           <Route path="/apps" element={<Applications />} />
           <Route path="/apps/new" element={<NewApplication />} />
           <Route path="/apps/:id/:tab?" element={<Application />} />
+          <Route path="/databases" element={<Databases />} />
+          <Route path="/databases/:id" element={<DatabasePage />} />
           <Route path="/deployments/:id" element={<DeploymentPage />} />
           <Route path="/activity" element={<Activity />} />
           <Route path="/settings" element={<Settings />} />

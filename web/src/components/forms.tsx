@@ -4,6 +4,29 @@ import type { AppSettings } from '../api'
 
 export const defaults: AppSettings = {
   name: '', repoUrl: '', branch: '', dockerfile: 'Dockerfile', port: 3000, healthPath: '/', memoryMb: 512, healthTimeout: 60,
+  image: '', volumes: [], domain: '', autoDeploy: false, previews: false, previewEnv: false,
+}
+
+export const settingsOf = (app: AppSettings): AppSettings =>
+  Object.fromEntries(Object.keys(defaults).map((k) => [k, app[k as keyof AppSettings]])) as AppSettings
+
+export function StorageFields({ value, onChange }: FieldsProps) {
+  const set = (volumes: string[]) => onChange({ ...value, volumes })
+  return (
+    <div className="field">
+      {value.volumes.map((folder, i) => (
+        <div className="list-row" key={i}>
+          <input className="mono" aria-label={`Folder ${i + 1}`} autoComplete="off" spellCheck={false} placeholder="/app/uploads" value={folder}
+            onChange={(e) => set(value.volumes.map((v, j) => (j === i ? e.target.value : v)))} />
+          <button type="button" className="icon-button" aria-label={`Remove ${folder || `folder ${i + 1}`}`} onClick={() => set(value.volumes.filter((_, j) => j !== i))}>
+            <Trash2 size={15} aria-hidden="true" />
+          </button>
+        </div>
+      ))}
+      <div><button type="button" onClick={() => set([...value.volumes, ''])}><Plus size={15} aria-hidden="true" /> Add folder</button></div>
+      <small>Files in these folders survive deployments and restarts. Everything else in the container is replaced.</small>
+    </div>
+  )
 }
 
 const ports = [
@@ -50,7 +73,7 @@ export function BuildFields({ value, onChange }: FieldGroup) {
         Dockerfile path
         <input name="dockerfile" autoComplete="off" spellCheck={false} value={value.dockerfile}
           onChange={(e) => set({ dockerfile: e.target.value })} />
-        <small>Describes how to build and start your app.</small>
+        <small>If the file does not exist, DEPLO detects Node.js, Python, Go or static sites and builds them for you.</small>
       </label>
     </>
   )
@@ -83,12 +106,12 @@ export function RuntimeFields({ value, onChange }: FieldGroup) {
   )
 }
 
-export function AdvancedFields({ value, onChange }: FieldsProps) {
+export function AdvancedFields({ value, onChange, git = true }: FieldsProps & { git?: boolean }) {
   return (
     <details className="advanced">
       <summary><ChevronRight size={15} aria-hidden="true" /> Advanced settings</summary>
       <div className="field-grid">
-        <BuildFields value={value} onChange={onChange} />
+        {git && <BuildFields value={value} onChange={onChange} />}
         <RuntimeFields value={value} onChange={onChange} />
       </div>
     </details>

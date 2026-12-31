@@ -15,7 +15,7 @@ import (
 	"github.com/UNES97/DEPLO/internal/deploy"
 )
 
-const alreadyRunning = "A deployment is already in progress for this application."
+const alreadyRunning = "A deployment is already waiting to start for this application."
 
 func (s *Server) startDeploy(w http.ResponseWriter, r *http.Request) error {
 	app, err := s.app(r)
@@ -24,7 +24,7 @@ func (s *Server) startDeploy(w http.ResponseWriter, r *http.Request) error {
 	}
 	var id int64
 	err = s.DB.QueryRow(r.Context(), `INSERT INTO deployments (app_id) VALUES ($1) RETURNING id`, app.ID).Scan(&id)
-	if uniqueViolation(err, "deployments_one_active") {
+	if uniqueViolation(err, "deployments_one_queued") {
 		return conflict(alreadyRunning)
 	} else if err != nil {
 		return err
@@ -46,7 +46,7 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) error {
 			SELECT app_id, 'rollback', image, port, commit_sha, commit_message FROM deployments WHERE id=$1 AND status='healthy' AND NOT image_removed
 			RETURNING id, app_id)
 		SELECT c.id, c.app_id, a.name FROM created c JOIN apps a ON a.id=c.app_id`, source).Scan(&id, &appID, &name)
-	if uniqueViolation(err, "deployments_one_active") {
+	if uniqueViolation(err, "deployments_one_queued") {
 		return conflict(alreadyRunning)
 	} else if errors.Is(err, pgx.ErrNoRows) {
 		return conflict("This version can no longer be rolled back to.")

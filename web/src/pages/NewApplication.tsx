@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { ArrowRight, Check, Globe, Lock, Rocket, Search, ShieldAlert } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { ArrowRight, Check, GitBranch, Globe, LayoutGrid, Lock, Package, Rocket, Search, ShieldAlert } from 'lucide-react'
+import { siDocker } from 'simple-icons'
 import { api, type AppSettings } from '../api'
-import { AdvancedFields, defaults, EnvEditor, PortField, toEnv, type Variable } from '../components/forms'
-import { GitHubIcon, repoName, RepoIcon } from '../components/icons'
+import { AdvancedFields, defaults, EnvEditor, PortField, StorageFields, toEnv, toRows, type Variable } from '../components/forms'
+import { BrandIcon, GitHubIcon, repoName, RepoIcon, sourceName } from '../components/icons'
+import { services, type Service } from '../services'
 import { Loaded, PageHeader, useAction, useData, useTitle } from '../ui'
 
 type Repo = { full_name: string; clone_url: string; default_branch: string; private: boolean }
@@ -44,8 +46,15 @@ function RepoPicker({ selected, onPick }: { selected: string; onPick: (r: Repo) 
   )
 }
 
+const sources = {
+  git: { label: 'Git repository', icon: GitBranch, step: 'Repository', empty: 'Choose a repository' },
+  image: { label: 'Docker image', icon: Package, step: 'Image', empty: 'Enter an image' },
+  service: { label: 'One-click service', icon: LayoutGrid, step: 'Service', empty: 'Choose a service' },
+}
+
 export function NewApplication() {
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
   const { busy, run } = useAction()
   const github = useData<{ login: string }>('/github', 0)
   const server = useData<{ appUrl: string }>('/overview', 0)
@@ -54,12 +63,29 @@ export function NewApplication() {
   const [named, setNamed] = useState(false)
   useTitle('New application')
 
-  const ready = /^https:\/\/[^/]+\/.+/.test(form.repoUrl)
+  const sourceKey = (params.get('source') ?? 'git') as keyof typeof sources
+  const isImage = sourceKey !== 'git'
+  const ready = isImage ? form.image.trim() !== '' : /^https:\/\/[^/]+\/.+/.test(form.repoUrl)
   const address = server.data?.appUrl.replace('{slug}', slug(form.name) || 'your-app')
 
   const pick = (repoUrl: string, branch = form.branch) => {
     const suggestion = repoName(repoUrl).split('/').pop() ?? ''
     setForm({ ...form, repoUrl, branch, name: named ? form.name : suggestion })
+  }
+  const pickImage = (image: string) => {
+    const suggestion = image.split('/').pop()?.split(/[:@]/)[0] ?? ''
+    setForm({ ...form, image, name: named ? form.name : suggestion })
+  }
+  const pickService = (s: Service) => {
+    setForm({ ...defaults, image: s.image, port: s.port, volumes: s.volumes, name: s.name, healthTimeout: 180 })
+    setEnv(toRows(s.env ?? {}))
+    setNamed(true)
+  }
+  const choose = (key: string) => {
+    setParams(key === 'git' ? {} : { source: key }, { replace: true })
+    setForm(defaults)
+    setEnv([])
+    setNamed(false)
   }
 
   const create = (e: FormEvent) => {
@@ -81,29 +107,64 @@ export function NewApplication() {
 
   return (
     <>
-      <PageHeader title="New application" meta="Choose a repository, check the settings, and deploy." />
+      <PageHeader title="New application" meta="Pick a source, check the settings, and deploy.">
+        <div className="segmented" role="group" aria-label="Source">
+          {Object.entries(sources).map(([key, s]) => (
+            <button type="button" key={key} aria-pressed={sourceKey === key} onClick={() => choose(key)}>
+              <s.icon size={15} aria-hidden="true" /> {s.label}
+            </button>
+          ))}
+        </div>
+      </PageHeader>
       <form onSubmit={create} className="split">
         <div>
           <section className="panel step">
-            <h2><span className={ready ? 'step-mark done' : 'step-mark'}>{ready ? <Check size={14} aria-label="Done" /> : 1}</span> Repository</h2>
-            {github.data?.login && <RepoPicker selected={form.repoUrl} onPick={(r) => pick(r.clone_url, r.default_branch)} />}
-            <label className="field">
-              {github.data?.login ? 'Or paste a repository URL' : 'Repository URL'}
-              <span className="prefixed">
-                <RepoIcon url={form.repoUrl} />
-                <input name="repoUrl" type="url" inputMode="url" required autoComplete="off" spellCheck={false}
-                  placeholder="https://github.com/owner/repository…" value={form.repoUrl} onChange={(e) => pick(e.target.value)} />
-              </span>
-            </label>
-            {github.data && !github.data.login && (
-              <Link to="/settings" className="connect-hint">
-                <GitHubIcon size={20} />
-                <span className="grow">
-                  <strong>Connect GitHub</strong>
-                  <small>Pick from your repositories, including private ones.</small>
+            <h2><span className={ready ? 'step-mark done' : 'step-mark'}>{ready ? <Check size={14} aria-label="Done" /> : 1}</span> {sources[sourceKey].step}</h2>
+            {sourceKey === 'service' && (
+              <ul className="service-grid">
+                {services.map((s) => (
+                  <li key={s.id}>
+                    <button type="button" aria-pressed={form.image === s.image} onClick={() => pickService(s)}>
+                      <strong>{s.name}</strong>
+                      <small>{s.about}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {sourceKey === 'image' && (
+              <label className="field">
+                Image
+                <span className="prefixed">
+                  <BrandIcon path={siDocker.path} />
+                  <input name="image" required autoComplete="off" spellCheck={false} placeholder="nginx:alpine or ghcr.io/owner/app:1.0…"
+                    value={form.image} onChange={(e) => pickImage(e.target.value)} />
                 </span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </Link>
+                <small>From Docker Hub or any public registry.</small>
+              </label>
+            )}
+            {sourceKey === 'git' && (
+              <>
+                {github.data?.login && <RepoPicker selected={form.repoUrl} onPick={(r) => pick(r.clone_url, r.default_branch)} />}
+                <label className="field">
+                  {github.data?.login ? 'Or paste a repository URL' : 'Repository URL'}
+                  <span className="prefixed">
+                    <RepoIcon url={form.repoUrl} />
+                    <input name="repoUrl" type="url" inputMode="url" required autoComplete="off" spellCheck={false}
+                      placeholder="https://github.com/owner/repository…" value={form.repoUrl} onChange={(e) => pick(e.target.value)} />
+                  </span>
+                </label>
+                {github.data && !github.data.login && (
+                  <Link to="/settings" className="connect-hint">
+                    <GitHubIcon size={20} />
+                    <span className="grow">
+                      <strong>Connect GitHub</strong>
+                      <small>Pick from your repositories, including private ones.</small>
+                    </span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                )}
+              </>
             )}
           </section>
 
@@ -117,7 +178,11 @@ export function NewApplication() {
                     onChange={(e) => { setNamed(true); setForm({ ...form, name: e.target.value }) }} />
                 </label>
                 <PortField value={form} onChange={setForm} />
-                <AdvancedFields value={form} onChange={setForm} />
+                <div className="field">
+                  <strong>Storage</strong>
+                  <StorageFields value={form} onChange={setForm} />
+                </div>
+                <AdvancedFields value={form} onChange={setForm} git={!isImage} />
               </section>
               <section className="panel step">
                 <h2><span className="step-mark">3</span> Environment variables <small>Optional</small></h2>
@@ -130,8 +195,8 @@ export function NewApplication() {
         <aside className="summary" aria-label="Summary">
           <h2>Your deployment</h2>
           <dl>
-            <dt><RepoIcon url={form.repoUrl} /> Source</dt>
-            <dd>{ready ? repoName(form.repoUrl) : <span className="muted">Choose a repository</span>}</dd>
+            <dt><RepoIcon url={form.repoUrl} image={form.image} /> Source</dt>
+            <dd>{ready ? sourceName(form) : <span className="muted">{sources[sourceKey].empty}</span>}</dd>
             <dt><Globe size={15} aria-hidden="true" /> Address</dt>
             <dd className="mono">{address}</dd>
           </dl>
@@ -140,7 +205,8 @@ export function NewApplication() {
           </button>
           <p className="notice">
             <ShieldAlert size={15} aria-hidden="true" />
-            Building runs code from this repository on your server. Only deploy code you trust.
+            {isImage ? 'This runs a public image on your server. Only use images you trust.'
+              : 'Building runs code from this repository on your server. Only deploy code you trust.'}
           </p>
         </aside>
       </form>

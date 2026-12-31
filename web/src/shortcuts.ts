@@ -7,11 +7,12 @@ export const shortcuts = [
   { keys: 'N', label: 'New application' },
   { keys: 'G O', label: 'Go to Overview' },
   { keys: 'G A', label: 'Go to Applications' },
+  { keys: 'G D', label: 'Go to Databases' },
   { keys: 'G V', label: 'Go to Activity' },
   { keys: 'G S', label: 'Go to Settings' },
 ]
 
-const destinations: Record<string, string> = { o: '/', a: '/apps', v: '/activity', s: '/settings' }
+const destinations: Record<string, string> = { o: '/', a: '/apps', d: '/databases', v: '/activity', s: '/settings' }
 
 export function useShortcuts(togglePalette: () => void) {
   const navigate = useNavigate()

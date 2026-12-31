@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/UNES97/DEPLO/internal/api"
 	"github.com/UNES97/DEPLO/internal/db"
@@ -42,10 +45,12 @@ func main() {
 	defer pool.Close()
 
 	engine := deploy.NewEngine(pool, box, os.Getenv("DEPLO_DOCKER_NETWORK"))
+	engine.BackupDir = env("DEPLO_BACKUP_DIR", "backups")
 	if err := engine.Recover(ctx); err != nil {
 		log.Fatalf("recovering deployments: %v", err)
 	}
 	go engine.Run(ctx)
+	go engine.Schedule(ctx)
 
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
@@ -58,10 +63,14 @@ func main() {
 	if err != nil {
 		log.Fatalf("DEPLO_PROXY_ADDR: %v", err)
 	}
+	acmeEmail := os.Getenv("DEPLO_ACME_EMAIL")
 	s := &api.Server{
 		DB: pool, Engine: engine, Web: dist, BaseDomain: domain,
-		AppURL:     env("DEPLO_APP_URL", "http://{slug}."+domain+":"+proxyPort),
-		SetupToken: env("DEPLO_SETUP_TOKEN", secret.Token()),
+		AppURL:      env("DEPLO_APP_URL", "http://{slug}."+domain+":"+proxyPort),
+		SetupToken:  env("DEPLO_SETUP_TOKEN", secret.Token()),
+		PanelDomain: strings.ToLower(os.Getenv("DEPLO_PANEL_DOMAIN")),
+		PublicIP:    os.Getenv("DEPLO_PUBLIC_IP"),
+		HTTPS:       acmeEmail != "",
 	}
 
 	var exists bool
@@ -73,13 +82,28 @@ func main() {
 	}
 
 	// No write timeout: log streams stay open for as long as the client watches.
+	proxy := s.Proxy()
 	servers := []*http.Server{
 		{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: proxyAddr, Handler: s.Proxy(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: proxyAddr, Handler: proxy, ReadHeaderTimeout: 10 * time.Second},
+	}
+	if s.HTTPS {
+		certificates := &autocert.Manager{
+			Prompt: autocert.AcceptTOS, Email: acmeEmail, HostPolicy: s.AllowedHost,
+			Cache: autocert.DirCache(env("DEPLO_CERT_DIR", "certificates")),
+		}
+		// The HTTP server answers certificate challenges and redirects everything else.
+		servers = append(servers,
+			&http.Server{Addr: env("DEPLO_HTTP_ADDR", ":8880"), Handler: certificates.HTTPHandler(nil), ReadHeaderTimeout: 10 * time.Second},
+			&http.Server{Addr: env("DEPLO_HTTPS_ADDR", ":8443"), Handler: proxy, TLSConfig: certificates.TLSConfig(), ReadHeaderTimeout: 10 * time.Second})
 	}
 	for _, server := range servers {
 		go func() {
-			if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			serve := server.ListenAndServe
+			if server.TLSConfig != nil {
+				serve = func() error { return server.ListenAndServeTLS("", "") }
+			}
+			if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 				log.Fatal(err)
 			}
 		}()

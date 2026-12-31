@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import {
-  Ban, Check, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CircleX, Clock, Copy, LoaderCircle, TriangleAlert,
+  Ban, Check, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CirclePause, CircleX, Clock, Copy, LoaderCircle, TriangleAlert,
   type LucideIcon,
 } from 'lucide-react'
 import { api, type Deployment, type Status } from './api'
@@ -81,6 +81,7 @@ const statuses: Record<Status, { label: string; icon: LucideIcon; tone: string }
   failed: { label: 'Failed', icon: CircleX, tone: 'bad' },
   cancelled: { label: 'Cancelled', icon: Ban, tone: 'idle' },
   down: { label: 'Down', icon: TriangleAlert, tone: 'bad' },
+  stopped: { label: 'Stopped', icon: CirclePause, tone: 'idle' },
   unknown: { label: 'Unknown', icon: CircleHelp, tone: 'idle' },
   'not deployed': { label: 'Not deployed', icon: CircleDashed, tone: 'idle' },
 }
@@ -190,6 +191,19 @@ export function Alert({ title, detail, children, tone = 'bad' }: { title: ReactN
       </div>
       {children}
     </div>
+  )
+}
+
+/** An on/off switch with a name and an explanation. */
+export function Toggle({ label, help, checked, onChange }: { label: string; help?: ReactNode; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <strong>{label}</strong>
+        {help && <small>{help}</small>}
+      </span>
+    </label>
   )
 }
 

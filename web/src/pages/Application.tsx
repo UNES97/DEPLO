@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate, useParams } from 'react-router'
 import {
-  ChevronRight, Container, ExternalLink, Eye, GitBranch, Globe, History, KeyRound, LayoutDashboard, Play, ScrollText, Settings, Trash2,
+  ChevronRight, Container, ExternalLink, Eye, GitBranch, Globe, History, KeyRound, LayoutDashboard, Play, Power, RotateCw, ScrollText,
+  Settings, Square, Trash2,
 } from 'lucide-react'
-import { api, type App, type AppSettings, type Deployment } from '../api'
+import { api, type App, type Deployment } from '../api'
 import { Commit, DeploymentList } from '../components/apps'
-import { BuildFields, EnvEditor, PortField, RuntimeFields, SaveBar, toEnv, toRows } from '../components/forms'
-import { repoName, RepoIcon } from '../components/icons'
+import { DomainFields, Previews, PushFields } from '../components/delivery'
+import { BuildFields, EnvEditor, PortField, RuntimeFields, SaveBar, settingsOf, StorageFields, toEnv, toRows } from '../components/forms'
+import { repoName, RepoIcon, sourceName } from '../components/icons'
 import { Logs } from '../components/logs'
 import { Alert, CopyButton, Empty, isActive, Loaded, PageHeader, StatusBadge, Time, useAction, useData, useDeploy, useTitle } from '../ui'
 
-type Data = { app: App; deployments: Deployment[] }
+type Data = { app: App; deployments: Deployment[]; previews: App[] }
 
 const tabs = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -26,11 +28,18 @@ export function Application() {
   return <Loaded state={state}>{(data) => <Detail key={data.app.id} {...data} tab={tab} reload={state.reload} />}</Loaded>
 }
 
-function Detail({ app, deployments, tab, reload }: Data & { tab: string; reload: () => void }) {
+function Detail({ app, deployments, previews, tab, reload }: Data & { tab: string; reload: () => void }) {
   const { busy, deploy } = useDeploy()
+  const control = useAction()
   const running = app.latest && isActive(app.latest.status)
   const tabBar = useRef<HTMLElement>(null)
   useTitle(app.name)
+
+  const act = (action: 'restart' | 'stop' | 'start', done: string) =>
+    control.run(async () => {
+      await api(`/apps/${app.id}/${action}`, 'POST')
+      reload()
+    }, done)
 
   // On narrow screens the selected tab can start off screen.
   useEffect(() => {
@@ -41,23 +50,38 @@ function Detail({ app, deployments, tab, reload }: Data & { tab: string; reload:
     <>
       <p className="crumbs"><Link to="/apps">Applications</Link> <ChevronRight size={13} aria-hidden="true" /> {app.name}</p>
       <PageHeader
-        lead={<span className="tile large"><RepoIcon url={app.repoUrl} size={24} /></span>}
+        lead={<span className="tile large"><RepoIcon url={app.repoUrl} image={app.image} size={24} /></span>}
         title={<>{app.name} <StatusBadge status={app.status} /></>}
         meta={
-          <>
-            <a href={app.repoUrl} target="_blank" rel="noreferrer">{repoName(app.repoUrl)}</a>
-            <span className="inline"><GitBranch size={14} aria-hidden="true" /> {app.branch || 'Default branch'}</span>
-          </>
+          app.image ? (
+            <code translate="no">{app.image}</code>
+          ) : (
+            <>
+              <a href={app.repoUrl} target="_blank" rel="noreferrer">{repoName(app.repoUrl)}</a>
+              <span className="inline"><GitBranch size={14} aria-hidden="true" /> {app.branch || 'Default branch'}</span>
+            </>
+          )
         }
       >
-        {app.current && (
-          <a className="button" href={app.url} target="_blank" rel="noreferrer"><ExternalLink size={15} aria-hidden="true" /> Visit</a>
+        {app.current && !running && app.status !== 'stopped' && (
+          <>
+            <button disabled={control.busy} onClick={() => act('restart', `${app.name} restarted.`)} title="Restart the running version without rebuilding">
+              <RotateCw size={15} aria-hidden="true" /> Restart
+            </button>
+            <button disabled={control.busy} onClick={() => act('stop', `${app.name} stopped.`)} title="Take the application offline">
+              <Square size={13} aria-hidden="true" /> Stop
+            </button>
+            <a className="button" href={app.url} target="_blank" rel="noreferrer"><ExternalLink size={15} aria-hidden="true" /> Visit</a>
+          </>
+        )}
+        {app.status === 'stopped' && (
+          <button disabled={control.busy} onClick={() => act('start', `${app.name} started.`)}><Power size={15} aria-hidden="true" /> Start</button>
         )}
         {running ? (
           <Link className="button primary" to={`/deployments/${app.latest!.id}`}><Eye size={15} aria-hidden="true" /> Watch deployment</Link>
         ) : (
           <button className="primary" disabled={busy} onClick={() => deploy(app.id)}>
-            <Play size={15} aria-hidden="true" /> {busy ? 'Starting…' : 'Deploy latest commit'}
+            <Play size={15} aria-hidden="true" /> {busy ? 'Starting…' : app.image ? 'Pull and deploy' : 'Deploy latest commit'}
           </button>
         )}
       </PageHeader>
@@ -68,7 +92,7 @@ function Detail({ app, deployments, tab, reload }: Data & { tab: string; reload:
           </NavLink>
         ))}
       </nav>
-      {tab === 'overview' && <Summary app={app} deployments={deployments} />}
+      {tab === 'overview' && <Summary app={app} deployments={deployments} previews={previews} />}
       {tab === 'deployments' && <Deployments items={deployments} />}
       {tab === 'logs' &&
         (app.current ? (
@@ -109,10 +133,10 @@ function ReleasePath({ app }: { app: App }) {
   return (
     <ol className={`release-path tone-${tone}`} aria-label="Release path">
       <li>
-        <span className="node"><RepoIcon url={app.repoUrl} size={18} /></span>
+        <span className="node"><RepoIcon url={app.repoUrl} image={app.image} size={18} /></span>
         <small>Source</small>
-        <strong className="truncate">{app.branch || 'Default branch'}</strong>
-        <span className="muted wrap-anywhere">{repoName(app.repoUrl)}</span>
+        <strong className="truncate">{app.image ? 'Docker image' : app.branch || 'Default branch'}</strong>
+        <span className="muted wrap-anywhere">{sourceName(app)}</span>
       </li>
       <li>
         <span className="node"><History size={18} aria-hidden="true" /></span>
@@ -133,13 +157,16 @@ function ReleasePath({ app }: { app: App }) {
           <strong className="wrap-anywhere">{current ? <a href={app.url} target="_blank" rel="noreferrer">{new URL(app.url).host}</a> : new URL(app.url).host}</strong>
           <CopyButton text={app.url} label="Copy address" />
         </span>
-        <span className="muted">{app.status === 'healthy' ? 'Serving traffic' : app.status === 'down' ? 'Not responding' : current ? 'Previous version serving' : 'Waiting for a release'}</span>
+        <span className="muted">
+          {app.status === 'healthy' ? 'Serving traffic' : app.status === 'down' ? 'Not responding' : app.status === 'stopped' ? 'Offline until started'
+            : current ? 'Previous version serving' : 'Waiting for a release'}
+        </span>
       </li>
     </ol>
   )
 }
 
-function Summary({ app, deployments }: Data) {
+function Summary({ app, deployments, previews }: Data) {
   const { current, latest } = app
   return (
     <>
@@ -159,8 +186,12 @@ function Summary({ app, deployments }: Data) {
       <ReleasePath app={app} />
       <p className="note">
         {current && <>Last released <Time at={current.finishedAt!} />. </>}
-        Automatic deployment is off: pushing to the repository changes nothing until you choose Deploy.
+        {app.previewOf !== null ? <>This is a temporary preview of pull request #{app.previewPr}.</>
+          : app.autoDeploy ? 'Pushing to the repository deploys automatically.'
+          : app.image ? 'Deploy again to pull the newest version of the image.'
+          : <>Deploy on push is off. <Link to={`/apps/${app.id}/settings`}>Turn it on in Settings.</Link></>}
       </p>
+      <Previews items={previews} />
       <section aria-labelledby="recent-title">
         <div className="section-head"><h2 id="recent-title">Recent deployments</h2></div>
         <DeploymentList items={deployments.slice(0, 5)} />
@@ -216,10 +247,7 @@ function AppSettingsForm({ app, reload }: { app: App; reload: () => void }) {
   const { busy, run } = useAction()
   const dialog = useRef<HTMLDialogElement>(null)
   const [confirm, setConfirm] = useState('')
-  const initial: AppSettings = {
-    name: app.name, repoUrl: app.repoUrl, branch: app.branch, dockerfile: app.dockerfile, port: app.port, healthPath: app.healthPath,
-    memoryMb: app.memoryMb, healthTimeout: app.healthTimeout,
-  }
+  const initial = settingsOf(app)
   const [form, setForm] = useState(initial)
   const dirty = JSON.stringify(form) !== JSON.stringify(initial)
   useUnsaved(dirty)
@@ -248,28 +276,57 @@ function AppSettingsForm({ app, reload }: { app: App; reload: () => void }) {
             <input name="name" required maxLength={60} autoComplete="off" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <small>Renaming keeps the current address.</small>
           </label>
-          <label className="field">
-            Repository URL
-            <span className="prefixed">
-              <RepoIcon url={form.repoUrl} />
-              <input name="repoUrl" type="url" required autoComplete="off" spellCheck={false} value={form.repoUrl}
-                onChange={(e) => setForm({ ...form, repoUrl: e.target.value })} />
-            </span>
-          </label>
+          {app.image ? (
+            <label className="field">
+              Docker image
+              <span className="prefixed">
+                <RepoIcon url="" image={form.image} />
+                <input name="image" required autoComplete="off" spellCheck={false} value={form.image}
+                  onChange={(e) => setForm({ ...form, image: e.target.value })} />
+              </span>
+              <small>Change the tag to upgrade, then deploy.</small>
+            </label>
+          ) : (
+            <label className="field">
+              Repository URL
+              <span className="prefixed">
+                <RepoIcon url={form.repoUrl} />
+                <input name="repoUrl" type="url" required autoComplete="off" spellCheck={false} value={form.repoUrl}
+                  onChange={(e) => setForm({ ...form, repoUrl: e.target.value })} />
+              </span>
+            </label>
+          )}
         </SettingsGroup>
-        <SettingsGroup title="Build" help="Which code is built, and how.">
-          <BuildFields value={form} onChange={setForm} />
-        </SettingsGroup>
+        {!app.image && (
+          <SettingsGroup title="Build" help="Which code is built, and how.">
+            <BuildFields value={form} onChange={setForm} />
+          </SettingsGroup>
+        )}
         <SettingsGroup title="Runtime" help="How the container runs and when it is considered healthy.">
           <PortField value={form} onChange={setForm} />
           <RuntimeFields value={form} onChange={setForm} />
         </SettingsGroup>
+        {app.previewOf === null && (
+          <>
+            <SettingsGroup title="Storage" help="Keep uploads, SQLite files and other data between deployments.">
+              <StorageFields value={form} onChange={setForm} />
+            </SettingsGroup>
+            <SettingsGroup title="Domain" help="Serve the application on your own domain.">
+              <DomainFields app={app} value={form} onChange={setForm} />
+            </SettingsGroup>
+            {!app.image && (
+              <SettingsGroup title="Automation" help="Let GitHub tell DEPLO when code changes.">
+                <PushFields app={app} value={form} onChange={setForm} />
+              </SettingsGroup>
+            )}
+          </>
+        )}
         <SaveBar dirty={dirty} busy={busy} onDiscard={() => setForm(initial)} />
       </form>
       <section className="panel danger-zone">
         <div>
           <h2>Delete application</h2>
-          <p className="muted">Stops the container and removes its images, variables and deployment history.</p>
+          <p className="muted">Removes the container, images, variables, stored files, previews and deployment history.</p>
         </div>
         <button className="danger" onClick={() => dialog.current?.showModal()}><Trash2 size={15} aria-hidden="true" /> Delete</button>
       </section>

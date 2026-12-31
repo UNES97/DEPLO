@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -11,17 +12,41 @@ import (
 	"time"
 )
 
-// slugFromHost extracts "blog" from "blog.localhost:8081".
-func slugFromHost(host, baseDomain string) (string, bool) {
+func hostname(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	slug, ok := strings.CutSuffix(strings.ToLower(host), "."+strings.ToLower(baseDomain))
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
+// AllowedHost limits certificate requests to names that DEPLO actually serves.
+func (s *Server) AllowedHost(ctx context.Context, host string) error {
+	if host == s.PanelDomain && host != "" {
+		return nil
+	}
+	var ok bool
+	slug, _ := slugFromHost(host, s.BaseDomain)
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM apps WHERE ($1<>'' AND slug=$1) OR (domain<>'' AND domain=$2))`,
+		slug, hostname(host)).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("unknown host")
+	}
+	return nil
+}
+
+// slugFromHost extracts "blog" from "blog.localhost:8081".
+func slugFromHost(host, baseDomain string) (string, bool) {
+	slug, ok := strings.CutSuffix(hostname(host), "."+strings.ToLower(baseDomain))
 	return slug, ok && slug != "" && !strings.Contains(slug, ".")
 }
 
-// Proxy routes <slug>.<base domain> to the live container of that application.
+// Proxy routes <slug>.<base domain> and custom domains to the live container of an application.
+// The panel domain, when set, is served by DEPLO itself.
 func (s *Server) Proxy() http.Handler {
+	panel := s.Handler()
 	// Addresses are cached briefly because looking one up can mean running the Docker CLI.
 	type entry struct {
 		addr    string
@@ -39,15 +64,19 @@ func (s *Server) Proxy() http.Handler {
 		return addr, err
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := hostname(r.Host)
+		if host == s.PanelDomain && host != "" {
+			panel.ServeHTTP(w, r)
+			return
+		}
 		slug, ok := slugFromHost(r.Host, s.BaseDomain)
 		if !ok {
-			http.Error(w, "No application at this address.", http.StatusNotFound)
-			return
+			slug = ""
 		}
 		var container string
 		var port int
-		err := s.DB.QueryRow(r.Context(), `SELECT d.container, d.port FROM apps a
-			JOIN deployments d ON d.id=a.current_deployment_id WHERE a.slug=$1`, slug).Scan(&container, &port)
+		err := s.DB.QueryRow(r.Context(), `SELECT d.container, d.port FROM apps a JOIN deployments d ON d.id=a.current_deployment_id
+			WHERE ($1<>'' AND a.slug=$1) OR (a.domain<>'' AND a.domain=$2)`, slug, host).Scan(&container, &port)
 		if err != nil {
 			http.Error(w, "No application at this address.", http.StatusNotFound)
 			return

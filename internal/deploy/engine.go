@@ -13,12 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/UNES97/DEPLO/internal/secret"
@@ -30,6 +32,8 @@ type Engine struct {
 	// Network, when set, is the Docker network DEPLO shares with applications.
 	// When empty, applications are published on a random loopback port.
 	Network string
+	// BackupDir is where database backups are written.
+	BackupDir string
 
 	wake    chan struct{}
 	mu      sync.Mutex
@@ -39,8 +43,9 @@ type Engine struct {
 type job struct {
 	id, appID                                            int64
 	trigger, image, slug, repo, branch, dockerfile, name string
-	health, env                                          string
+	health, env, appImage                                string
 	port, memoryMB, healthTimeout                        int
+	volumes                                              []string
 }
 
 // keepImages is how many successful versions of each application can be rolled back to, including the live one.
@@ -120,10 +125,10 @@ func (e *Engine) next(parent context.Context) bool {
 			WHERE id = (SELECT id FROM deployments WHERE status='queued' ORDER BY id LIMIT 1)
 			RETURNING id, app_id, trigger, image, port)
 		SELECT c.id, c.app_id, c.trigger, c.image, a.slug, a.repo_url, a.branch, a.dockerfile, a.name, a.health_path, a.env,
-			CASE WHEN c.port > 0 THEN c.port ELSE a.port END, a.memory_mb, a.health_timeout
+			CASE WHEN c.port > 0 THEN c.port ELSE a.port END, a.memory_mb, a.health_timeout, a.image, a.volumes
 		FROM claimed c JOIN apps a ON a.id=c.app_id`).Scan(
 		&j.id, &j.appID, &j.trigger, &j.image, &j.slug, &j.repo, &j.branch, &j.dockerfile, &j.name, &j.health, &j.env, &j.port,
-		&j.memoryMB, &j.healthTimeout)
+		&j.memoryMB, &j.healthTimeout, &j.appImage, &j.volumes)
 	if err == nil {
 		e.running[j.id] = cancel
 	}
@@ -153,6 +158,9 @@ func (e *Engine) next(parent context.Context) bool {
 		e.line(j.id, message)
 		e.exec(`UPDATE deployments SET status=$2, error=$3, hint=$4, finished_at=now() WHERE id=$1`, j.id, status, message, hint)
 		e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d %s", j.id, status))
+		if status == "failed" {
+			e.notifyDeployment(j, false, message)
+		}
 	}
 	e.pruneImages(context.Background(), j.appID)
 	return true
@@ -233,8 +241,12 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 		return err
 	}
 	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `UPDATE apps SET current_deployment_id=$1 WHERE id=$2`, j.id, j.appID); err == nil {
-		_, err = tx.Exec(ctx, `UPDATE deployments SET status='healthy', finished_at=now() WHERE id=$1`, j.id)
+	if _, err = tx.Exec(ctx, `UPDATE deployments SET status='healthy', finished_at=now() WHERE id=$1`, j.id); err == nil {
+		var tag pgconn.CommandTag
+		tag, err = tx.Exec(ctx, `UPDATE apps SET current_deployment_id=$1, stopped=false WHERE id=$2`, j.id, j.appID)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = errors.New("the application was deleted during the deployment")
+		}
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -252,10 +264,54 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 		}
 	}
 	e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d is live", j.id))
+	e.notifyDeployment(j, true, "")
 	return nil
 }
 
+// Control restarts, stops or starts the live container of an application.
+func (e *Engine) Control(ctx context.Context, appID int64, action string) error {
+	var container, name string
+	err := e.DB.QueryRow(ctx, `SELECT d.container, a.name FROM apps a JOIN deployments d ON d.id=a.current_deployment_id WHERE a.id=$1`, appID).
+		Scan(&container, &name)
+	if err != nil {
+		return errors.New("this application has no live version yet")
+	}
+	var past string
+	switch action {
+	case "restart":
+		past = "restarted"
+	case "stop":
+		past = "stopped"
+	case "start":
+		past = "started"
+	default:
+		return errors.New("unknown action")
+	}
+	if _, err := Output(ctx, "docker", action, container); err != nil {
+		return fmt.Errorf("docker could not %s the container: %w", action, err)
+	}
+	e.exec(`UPDATE apps SET stopped=$2 WHERE id=$1`, appID, action == "stop")
+	e.Activity(appID, name, "Application "+past)
+	return nil
+}
+
+func (e *Engine) pull(ctx context.Context, j job, logf func(string)) (string, error) {
+	logf("Pulling image " + j.appImage)
+	if err := Stream(ctx, nil, logf, "docker", "pull", j.appImage); err != nil {
+		return "", failure{errors.New("could not download the image"), "Check the image name and tag, and that the registry is public."}
+	}
+	image := fmt.Sprintf("deplo/%s:%d", j.slug, j.id)
+	if _, err := Output(ctx, "docker", "tag", j.appImage, image); err != nil {
+		return "", err
+	}
+	e.exec(`UPDATE deployments SET commit_message=$2 WHERE id=$1`, j.id, j.appImage)
+	return image, nil
+}
+
 func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, error) {
+	if j.appImage != "" {
+		return e.pull(ctx, j, logf)
+	}
 	dir, err := os.MkdirTemp("", "deplo-build-*")
 	if err != nil {
 		return "", err
@@ -299,8 +355,26 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 	file, err := filepath.EvalSymlinks(filepath.Join(root, j.dockerfile))
 	rel, relErr := filepath.Rel(root, file)
 	if err != nil || relErr != nil || !filepath.IsLocal(rel) {
-		return "", failure{fmt.Errorf("no Dockerfile found at %s in the repository", j.dockerfile),
-			"Add a Dockerfile to the repository or change the Dockerfile path in the application settings."}
+		kind, generated := "", ""
+		if j.dockerfile == "Dockerfile" {
+			kind, generated = detect(root, j.port)
+		}
+		if kind == "" {
+			return "", failure{fmt.Errorf("no Dockerfile found at %s in the repository", j.dockerfile),
+				"Add a Dockerfile to the repository or change the Dockerfile path in the application settings."}
+		}
+		logf("No Dockerfile found. This looks like " + kind + ", so DEPLO will build it with:")
+		for _, line := range strings.Split(strings.TrimSpace(generated), "\n") {
+			logf("    " + line)
+		}
+		// The repository history must not end up inside the image.
+		if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
+			return "", err
+		}
+		file = filepath.Join(dir, "Dockerfile.generated")
+		if err := os.WriteFile(file, []byte(generated), 0o600); err != nil {
+			return "", err
+		}
 	}
 
 	image := fmt.Sprintf("deplo/%s:%d", j.slug, j.id)
@@ -343,6 +417,15 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 	} else {
 		args = append(args, "-p", fmt.Sprintf("127.0.0.1::%d", j.port))
 	}
+	for _, path := range j.volumes {
+		name := volumeName(j.slug, path)
+		if _, err := Output(ctx, "docker", "volume", "create", "--label", "deplo.app="+strconv.FormatInt(j.appID, 10), name); err != nil {
+			return failure{fmt.Errorf("could not create storage for %s: %w", path, err), ""}
+		}
+		args = append(args, "-v", name+":"+path)
+		logf("Keeping files in " + path)
+	}
+	e.warnUnsaved(ctx, j, logf)
 	logf("Starting container " + container)
 	if _, err := Output(ctx, "docker", append(args, j.image)...); err != nil {
 		return failure{fmt.Errorf("could not start the container: %w", err), "Check that the image defines a start command."}
@@ -379,6 +462,24 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 	}
 	return failure{fmt.Errorf("the health check did not pass within %d seconds", j.healthTimeout),
 		fmt.Sprintf("Make sure the app listens on 0.0.0.0:%d (not localhost) and that %s does not return a server error.", j.port, j.health)}
+}
+
+func volumeName(slug, path string) string {
+	return "deplo-" + slug + "-" + secret.Hash(path)[:8]
+}
+
+// warnUnsaved points out folders the image expects to keep that are not in the storage settings.
+func (e *Engine) warnUnsaved(ctx context.Context, j job, logf func(string)) {
+	out, err := Output(ctx, "docker", "image", "inspect", "--format", "{{json .Config.Volumes}}", j.image)
+	var declared map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &declared) != nil {
+		return
+	}
+	for path := range declared {
+		if !slices.Contains(j.volumes, path) {
+			logf("Warning: this image stores data in " + path + ". Add it under Settings, Storage, or it is lost on the next deployment.")
+		}
+	}
 }
 
 // Upstream returns the address at which DEPLO can reach a container.
@@ -419,6 +520,17 @@ func (e *Engine) RemoveApp(ctx context.Context, appID int64, slug string) error 
 	}
 	for _, image := range strings.Fields(images) {
 		_, _ = Output(ctx, "docker", "rmi", image)
+	}
+	volumes, err := Output(ctx, "docker", "volume", "ls", "--filter", filter, "--format", "{{.Name}}")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Fields(volumes) {
+		if strings.HasPrefix(name, "deplo-"+slug+"-") {
+			if _, err := Output(ctx, "docker", "volume", "rm", name); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -39,7 +39,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	apps, err := s.apps(ctx, nil)
+	apps, err := s.apps(ctx, nil, nil)
 	if err != nil {
 		return err
 	}

@@ -23,9 +23,11 @@ const releaseStages = [
   { label: 'Live', icon: Globe, starts: 'Deployment is live' },
 ]
 const rollbackStages = [{ label: 'Reuse image', icon: RotateCcw, starts: 'Reusing image ' }]
+const pullStages = [{ label: 'Pull image', icon: Download, starts: 'Pulling image ' }]
 
 function Stages({ d, lines }: { d: Deployment; lines: string[] }) {
-  const stages = [...(d.trigger === 'rollback' ? rollbackStages : buildStages), ...releaseStages]
+  const pulled = lines.some((l) => l.startsWith('Pulling image '))
+  const stages = [...(d.trigger === 'rollback' ? rollbackStages : pulled ? pullStages : buildStages), ...releaseStages]
   let reached = -1
   stages.forEach((s, i) => {
     if (lines.some((l) => l.startsWith(s.starts))) reached = i
@@ -93,7 +95,7 @@ function Detail({ initial }: { initial: Deployment }) {
         meta={
           <>
             <Commit d={d} />
-            <span>{d.trigger === 'rollback' ? 'Rollback with current variables' : 'Started manually'} <Time at={d.createdAt} /></span>
+            <span>{d.trigger === 'rollback' ? 'Rollback with current variables' : d.trigger === 'push' ? 'Started by a push' : 'Started manually'} <Time at={d.createdAt} /></span>
             <span className="tabular">{isActive(d.status) ? 'Running for' : 'Took'} {duration(d)}</span>
           </>
         }

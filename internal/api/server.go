@@ -30,6 +30,11 @@ type Server struct {
 	// AppURL is the public address pattern of applications, containing {slug}.
 	AppURL     string
 	BaseDomain string
+	// PanelDomain serves DEPLO itself through the application proxy, when set.
+	PanelDomain string
+	PublicIP    string
+	// HTTPS is true when DEPLO obtains certificates for application domains.
+	HTTPS bool
 
 	login sync.Mutex
 }
@@ -70,6 +75,25 @@ func (s *Server) Handler() http.Handler {
 	private("GET /api/apps/{id}/env", s.getEnv)
 	private("PUT /api/apps/{id}/env", s.putEnv)
 	private("POST /api/apps/{id}/deploy", s.startDeploy)
+	private("POST /api/apps/{id}/restart", s.control("restart"))
+	private("POST /api/apps/{id}/stop", s.control("stop"))
+	private("POST /api/apps/{id}/start", s.control("start"))
+	private("GET /api/apps/{id}/domain", s.domainStatus)
+	private("GET /api/apps/{id}/webhook", s.webhook)
+	public("POST /api/hooks/{id}", s.hook)
+	private("GET /api/databases", s.listDatabases)
+	private("POST /api/databases", s.createDatabase)
+	private("GET /api/databases/{id}", s.getDatabase)
+	private("PUT /api/databases/{id}", s.updateDatabase)
+	private("DELETE /api/databases/{id}", s.deleteDatabase)
+	private("POST /api/databases/{id}/attach", s.attachDatabase)
+	private("POST /api/databases/{id}/backups", s.createBackup)
+	private("POST /api/backups/{id}/restore", s.restoreBackup)
+	private("GET /api/backups/{id}/download", s.downloadBackup)
+	private("GET /api/notifications", s.getNotifications)
+	private("PUT /api/notifications", s.putNotifications)
+	private("DELETE /api/notifications", s.deleteNotifications)
+	private("POST /api/notifications/test", s.testNotifications)
 	private("GET /api/apps/{id}/logs", s.runtimeLogs)
 	private("GET /api/deployments/{id}", s.getDeployment)
 	private("GET /api/deployments/{id}/logs", s.buildLogs)
@@ -108,7 +132,12 @@ func (s *Server) static() http.Handler {
 
 func wrap(h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		// GitHub payloads can be much larger than anything the interface sends.
+		limit := int64(1 << 20)
+		if strings.HasPrefix(r.URL.Path, "/api/hooks/") {
+			limit = 10 << 20
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		err := h(w, r)
 		if err == nil {
 			return
@@ -131,6 +160,14 @@ func reply(w http.ResponseWriter, status int, v any) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	return json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) seal(v any) (string, error) {
+	plain, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return s.Engine.Box.Seal(string(plain)), nil
 }
 
 func decode(r *http.Request, v any) error {

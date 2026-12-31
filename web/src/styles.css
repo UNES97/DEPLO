@@ -409,6 +409,31 @@ meter::-webkit-meter-suboptimum-value, meter::-webkit-meter-even-less-good-value
 .instructions li { margin-bottom: 6px; }
 .danger-zone { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 
+/* Toggles, lists, services and databases */
+.toggle { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; cursor: pointer; }
+.toggle input { appearance: none; position: relative; flex: none; width: 38px; height: 22px; min-height: 0; margin: 1px 0 0; padding: 0; border-radius: 11px; background: var(--raised); cursor: pointer; }
+.toggle input::before { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform 0.15s; }
+.toggle input:checked { border-color: var(--accent); background: var(--accent); }
+.toggle input:checked::before { transform: translateX(16px); background: var(--on-accent); }
+.toggle span { display: grid; }
+.list-row { display: flex; align-items: center; gap: 8px; }
+.callout { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--tone) 7%, transparent); }
+.callout > svg { color: var(--tone); margin-top: 2px; }
+.service-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.service-grid button { display: grid; justify-content: stretch; justify-items: start; align-content: start; gap: 2px; width: 100%; height: 100%; padding: 12px 14px; white-space: normal; text-align: left; }
+.service-grid button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.choice-list { display: grid; gap: 8px; margin: 14px 0 18px; }
+.choice-list label { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; cursor: pointer; }
+.choice-list label.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.choice-list input { width: auto; min-height: 0; accent-color: var(--accent); }
+.choice-list span { display: grid; }
+select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; }
+.attach { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.attach .field { flex: 1; min-width: 180px; margin-bottom: 0; }
+.integration-form { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
+.badge .dot { width: 8px; height: 8px; }
+.webhook { margin-top: 4px; }
+
 /* Onboarding */
 .onboarding { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .onboarding li { display: grid; justify-items: start; align-content: start; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
@@ -446,6 +471,8 @@ dialog p { margin-bottom: 16px; }
 .auth-form p { margin-bottom: 24px; }
 
 @media (max-width: 1080px) {
+  .dock-search span, .dock-search kbd { display: none; }
+  .dock .dock-search { min-width: 40px; padding: 0 10px; }
   .app-head, .app-rows > li { grid-template-columns: 36px minmax(120px, 1fr) minmax(160px, 1.5fr) 118px 122px; }
   .app-memory, .app-history { display: none; }
 }
@@ -472,7 +499,7 @@ dialog p { margin-bottom: 16px; }
   .dock-logo, .dock .dock-switch, .dock .dock-search, .dock .dock-new { display: none; }
   .dock nav { flex: 1; min-width: 0; padding: 0 4px 0 0; border-left: 0; }
   .dock-item { flex: 1; min-width: 0; }
-  .dock nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: 48px; padding: 0 2px; font-size: 11px; }
+  .dock nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: 48px; padding: 0; font-size: 10px; }
   .dock-indicator { height: 48px; }
   .count { position: absolute; top: 2px; right: calc(50% - 22px); min-width: 16px; height: 16px; font-size: 10px; }
   .dock .dock-account { height: 48px; }

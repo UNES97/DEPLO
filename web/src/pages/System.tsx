@@ -4,6 +4,7 @@ import { CircleCheck, ExternalLink, LogOut, Monitor, Moon, Sun } from 'lucide-re
 import { api, session, type Event } from '../api'
 import { ActivityFeed } from '../components/apps'
 import { GitHubIcon } from '../components/icons'
+import { Notifications } from '../components/notifications'
 import { shortcuts } from '../shortcuts'
 import { useTheme } from '../theme'
 import { Loaded, PageHeader, useAction, useData, useTitle } from '../ui'
@@ -109,6 +110,7 @@ export function Settings() {
           )}
         </Loaded>
       </section>
+      <Notifications />
       <section className="panel">
         <h2>Appearance</h2>
         <div className="segmented" role="group" aria-label="Theme">

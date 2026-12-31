@@ -1,20 +1,25 @@
 # DEPLO
 
-Self-hosted deployments for applications that have a Dockerfile.
+Self-hosted deployments from a Git repository or a Docker image.
 
 ## What works today
 
-- One administrator account
+**Deploying**
 - Public Git repositories over HTTPS, and private GitHub repositories with an access token
-- Manual deployments with live build logs, cancellation and rollback
+- Builds from your Dockerfile, or without one for Node.js, Python, Go and static sites
+- Ready-made Docker images and one-click services
+- Deploy on push and pull request previews, through a GitHub webhook
+- Live build logs, cancellation, rollback, restart, stop and start
 - A new version receives traffic only after it passes a health check
-- A memory limit and health check timeout for each application
-- Automatic image cleanup: the last 5 successful versions stay available for rollback
-- Stable `http://<app>.localhost:8081` addresses
-- Encrypted environment variables, runtime logs, resource usage and an activity history
-- A command menu and keyboard shortcuts, light and dark themes, searchable logs and `.env` import
 
-Not built yet: projects, managed databases, multiple servers, custom domains, TLS and deploy-on-push.
+**Running**
+- Persistent storage folders that survive deployments
+- PostgreSQL, MySQL and Redis, with manual or daily backups and restore (Redis: download only)
+- Stable `http://<app>.localhost:8081` addresses, plus custom domains with automatic HTTPS
+- Notifications by Slack, Discord, Telegram or email
+- Memory limits, encrypted environment variables, runtime logs and an activity history
+
+Not built yet: Docker Compose projects, a web terminal, scheduled tasks, multiple servers, teams and a public API.
 
 ## Run it
 
@@ -28,24 +33,44 @@ docker compose logs deplo # shows the setup token on first run
 
 Open <http://localhost:8080>.
 
+## Put it on a server
+
+Custom domains, HTTPS and GitHub webhooks need a server with a public IP and ports 80 and 443 free.
+Set `DEPLO_ACME_EMAIL`, `DEPLO_PANEL_DOMAIN` and `DEPLO_PUBLIC_IP` in `.env`, point the panel domain at the server, then:
+
+```sh
+docker compose -f compose.yaml -f compose.https.yaml up -d --build
+```
+
+Certificates come from Let's Encrypt, which means accepting its terms of service.
+
 ## Security
 
 DEPLO mounts the Docker socket, and building a repository runs its code. Anyone who can sign in effectively has root on the host.
-Deploy only code you trust. Both ports listen on `127.0.0.1`; put a TLS reverse proxy in front before exposing DEPLO to a network.
-Deployed applications share one Docker network and can reach each other and DEPLO.
+Deploy only code and images you trust. By default both ports listen on `127.0.0.1`. Setting `DEPLO_PANEL_DOMAIN` puts the
+sign-in page on the internet: use a long, unique password.
+
+Applications and databases share one Docker network, so any application can try to connect to any database (they still need
+its password). Pull requests from forks are never built. Backups stay on the same server until you download them.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DEPLO_SECRET_KEY` | required | Encrypts variables and tokens |
+| `DEPLO_SECRET_KEY` | required | Encrypts variables, tokens and database passwords |
 | `DATABASE_URL` | local `deplo` database | PostgreSQL connection |
 | `DEPLO_SETUP_TOKEN` | random, logged | Protects account creation |
 | `DEPLO_ADDR` | `127.0.0.1:8080` | Control panel address |
 | `DEPLO_PROXY_ADDR` | `127.0.0.1:8081` | Application proxy address |
 | `DEPLO_BASE_DOMAIN` | `localhost` | Applications are served on subdomains of this |
 | `DEPLO_APP_URL` | from the two above | Public address pattern containing `{slug}` |
-| `DEPLO_DOCKER_NETWORK` | empty | Network shared with applications when DEPLO runs in a container |
+| `DEPLO_DOCKER_NETWORK` | empty | Network shared with applications; required for databases |
+| `DEPLO_BACKUP_DIR` | `backups` | Where database backups are written |
+| `DEPLO_ACME_EMAIL` | empty | Turns on HTTPS with automatic certificates |
+| `DEPLO_HTTP_ADDR`, `DEPLO_HTTPS_ADDR` | `:8880`, `:8443` | Listeners used when HTTPS is on |
+| `DEPLO_CERT_DIR` | `certificates` | Certificate cache |
+| `DEPLO_PANEL_DOMAIN` | empty | Serves DEPLO itself on this domain |
+| `DEPLO_PUBLIC_IP` | empty | Used to check that a domain's DNS points here |
 
 ## Develop
 

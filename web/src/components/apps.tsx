@@ -1,16 +1,21 @@
 import { Link } from 'react-router'
 import {
-  ArrowUpRight, GitCommitHorizontal, History, KeyRound, PackagePlus, Play, Rocket, RotateCcw, Settings2, Trash2, Activity as Pulse,
+  ArrowUpRight, Database, GitCommitHorizontal, History, KeyRound, PackagePlus, Play, Rocket, RotateCcw, Settings2, Trash2, Activity as Pulse,
   type LucideIcon,
 } from 'lucide-react'
 import type { App, Deployment, Event } from '../api'
 import { deploymentLabel, duration, Empty, isActive, StatusBadge, statusLabel, Time, toneOf, useData, useDeploy } from '../ui'
-import { GitHubIcon, repoName, RepoIcon } from './icons'
+import { GitHubIcon, RepoIcon, sourceName } from './icons'
 import { AppMenu } from './menu'
 import { Memory, type Usage } from './usage'
 
 export function Commit({ d }: { d: Deployment }) {
-  if (!d.commitSha) return <span className="muted">{isActive(d.status) ? 'Reading commit…' : 'No commit'}</span>
+  if (!d.commitSha)
+    return (
+      <span className="commit">
+        {isActive(d.status) && !d.commitMessage ? 'Preparing…' : d.commitMessage || 'No commit'}
+      </span>
+    )
   return (
     <span className="commit" title={`${d.commitSha}\n${d.commitMessage}`}>
       <GitCommitHorizontal size={15} aria-hidden="true" />
@@ -58,10 +63,10 @@ export function AppList({ apps }: { apps: App[] }) {
       <ul className="rows app-rows">
         {apps.map((a) => (
           <li key={a.id}>
-            <span className="tile"><RepoIcon url={a.repoUrl} size={18} /></span>
+            <span className="tile"><RepoIcon url={a.repoUrl} image={a.image} size={18} /></span>
             <div className="app-name">
               <Link to={`/apps/${a.id}`} className="title stretched">{a.name}</Link>
-              <span className="muted truncate">{repoName(a.repoUrl)}</span>
+              <span className="muted truncate">{sourceName(a)}</span>
             </div>
             <div className="app-live">
               {a.current ? (
@@ -129,6 +134,7 @@ export function DeploymentList({ items, showApp }: { items: Deployment[]; showAp
 
 function eventIcon(message: string): LucideIcon | typeof GitHubIcon {
   if (message.startsWith('GitHub')) return GitHubIcon
+  if (message.startsWith('Database') || message.includes('connected to')) return Database
   if (message.startsWith('Rollback')) return RotateCcw
   if (message.includes('is live')) return Rocket
   if (message.includes('failed') || message.includes('cancelled')) return Pulse

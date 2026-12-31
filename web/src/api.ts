@@ -1,11 +1,11 @@
-export type Status = 'queued' | 'building' | 'deploying' | 'healthy' | 'failed' | 'cancelled' | 'down' | 'unknown' | 'not deployed'
+export type Status = 'queued' | 'building' | 'deploying' | 'healthy' | 'failed' | 'cancelled' | 'down' | 'stopped' | 'unknown' | 'not deployed'
 
 export type Deployment = {
   id: number
   appId: number
   appName: string
   status: Status
-  trigger: 'manual' | 'rollback'
+  trigger: 'manual' | 'rollback' | 'push'
   commitSha: string
   commitMessage: string
   error: string
@@ -26,6 +26,12 @@ export type AppSettings = {
   healthPath: string
   memoryMb: number
   healthTimeout: number
+  image: string
+  volumes: string[]
+  domain: string
+  autoDeploy: boolean
+  previews: boolean
+  previewEnv: boolean
 }
 
 export type App = AppSettings & {
@@ -33,6 +39,8 @@ export type App = AppSettings & {
   slug: string
   url: string
   status: Status
+  previewOf: number | null
+  previewPr: number
   current: Deployment | null
   latest: Deployment | null
   history: { id: number; status: Status }[]
@@ -60,6 +68,16 @@ async function request(path: string, init: RequestInit = {}) {
   if (res.status === 401 && path !== '/login') session.clear()
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `Request failed (HTTP ${res.status})`)
   return res
+}
+
+/** Saves a protected file. A plain link could not send the Authorization header. */
+export async function download(path: string) {
+  const res = await request(path)
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(await res.blob())
+  link.download = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download')
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
 export async function api<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> {

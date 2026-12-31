@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 import {
-  Activity, Boxes, ChevronUp, CircleUser, Keyboard, LayoutDashboard, LoaderCircle, LogOut, Monitor, Moon, Play, Plus, Search,
+  Activity, Boxes, ChevronUp, CircleUser, Database, Keyboard, LayoutDashboard, LoaderCircle, LogOut, Monitor, Moon, Play, Plus, Search,
   Settings, Sun,
 } from 'lucide-react'
 import type { App, Status } from '../api'
@@ -124,6 +124,9 @@ export function Dock({ onSearch, onSignOut }: { onSearch: () => void; onSignOut:
                 </>
               )}
             </Popover>
+          </div>
+          <div className="dock-item">
+            <NavLink to="/databases" title="Databases (G then D)"><Database size={18} aria-hidden="true" /><span>Databases</span></NavLink>
           </div>
           <div className="dock-item">
             <NavLink to="/activity" title="Activity (G then V)"><Activity size={18} aria-hidden="true" /><span>Activity</span></NavLink>

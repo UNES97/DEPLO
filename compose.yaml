@@ -12,12 +12,15 @@ services:
       DEPLO_PROXY_ADDR: 0.0.0.0:8081
       DEPLO_DOCKER_NETWORK: deplo-apps
       DEPLO_APP_URL: http://{slug}.localhost:${DEPLO_PROXY_PORT:-8081}
+      DEPLO_BACKUP_DIR: /var/lib/deplo/backups
+      DEPLO_CERT_DIR: /var/lib/deplo/certificates
     ports:
       - "127.0.0.1:${DEPLO_PORT:-8080}:8080"
       - "127.0.0.1:${DEPLO_PROXY_PORT:-8081}:8081"
     volumes:
       # Gives DEPLO full control of this Docker host.
       - /var/run/docker.sock:/var/run/docker.sock
+      - files:/var/lib/deplo
     networks: [default, apps]
     depends_on:
       postgres:
@@ -44,3 +47,5 @@ networks:
 
 volumes:
   data:
+  # Database backups and TLS certificates.
+  files:

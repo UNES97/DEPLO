@@ -3,3 +3,5 @@ web/node_modules/
 web/dist/
 /deplo
 /deplo.exe
+/backups/
+/certificates/

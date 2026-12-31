@@ -45,9 +45,7 @@ CREATE TABLE IF NOT EXISTS deployments (
     finished_at    timestamptz
 );
 
--- At most one deployment per application may be in progress.
-CREATE UNIQUE INDEX IF NOT EXISTS deployments_one_active
-    ON deployments (app_id) WHERE status IN ('queued', 'building', 'deploying');
+-- Only one deployment per application may wait in the queue (see deployments_one_queued below).
 
 CREATE TABLE IF NOT EXISTS logs (
     id            bigserial PRIMARY KEY,
@@ -60,6 +58,41 @@ CREATE INDEX IF NOT EXISTS logs_deployment ON logs (deployment_id, id);
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS memory_mb int NOT NULL DEFAULT 512;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS health_timeout int NOT NULL DEFAULT 60;
 ALTER TABLE deployments ADD COLUMN IF NOT EXISTS image_removed boolean NOT NULL DEFAULT false;
+
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS volumes text[] NOT NULL DEFAULT '{}';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS domain text NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS image text NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS auto_deploy boolean NOT NULL DEFAULT false;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS previews boolean NOT NULL DEFAULT false;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_env boolean NOT NULL DEFAULT false;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS webhook_secret text NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_of bigint REFERENCES apps(id) ON DELETE CASCADE;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_pr int NOT NULL DEFAULT 0;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS stopped boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS apps_domain ON apps (domain) WHERE domain <> '';
+
+-- A push that arrives while a deployment runs waits its turn instead of being lost.
+DROP INDEX IF EXISTS deployments_one_active;
+CREATE UNIQUE INDEX IF NOT EXISTS deployments_one_queued ON deployments (app_id) WHERE status = 'queued';
+
+CREATE TABLE IF NOT EXISTS databases (
+    id         bigserial PRIMARY KEY,
+    name       text NOT NULL,
+    slug       text NOT NULL UNIQUE,
+    engine     text NOT NULL,
+    password   text NOT NULL,
+    daily      boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS backups (
+    id          bigserial PRIMARY KEY,
+    database_id bigint NOT NULL REFERENCES databases(id) ON DELETE CASCADE,
+    file        text NOT NULL,
+    size        bigint NOT NULL DEFAULT 0,
+    error       text NOT NULL DEFAULT '',
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS activity (
     id       bigserial PRIMARY KEY,

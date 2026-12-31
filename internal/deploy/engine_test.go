@@ -42,7 +42,11 @@ func fakeCommand(name string, args []string) {
 	case name == "git" && args[0] == "clone":
 		dir := args[len(args)-1]
 		os.MkdirAll(dir, 0o700)
-		os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600)
+		if os.Getenv("FAKE_REPO") == "node" {
+			os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"start":"node server.js","build":"tsc"}}`), 0o600)
+		} else {
+			os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600)
+		}
 	case name == "git":
 		fmt.Println("0123456789abcdef\nA commit")
 	case args[0] == "build" && os.Getenv("FAKE_SLOW_BUILD") != "":
@@ -114,6 +118,7 @@ func newHarness(t *testing.T) *harness {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_LOG", log)
 	t.Setenv("FAKE_SLOW_BUILD", "")
+	t.Setenv("FAKE_REPO", "")
 
 	box, err := secret.NewBox(strings.Repeat("k", 32))
 	if err != nil {
@@ -306,6 +311,38 @@ func TestOldImagesArePruned(t *testing.T) {
 		if got := h.value(`SELECT image_removed::text FROM deployments WHERE id=$1`, id); got != fmt.Sprint(old) {
 			t.Errorf("deployment %d image_removed=%s", id, got)
 		}
+	}
+}
+
+func TestStorageIsMountedUnderStableNames(t *testing.T) {
+	h := newHarness(t)
+	h.exec(`UPDATE apps SET volumes='{/data}'`)
+	h.deploy()
+	h.deploy()
+	data, _ := os.ReadFile(h.log)
+	mount := "-v " + volumeName("web", "/data") + ":/data"
+	if strings.Count(string(data), mount) != 2 {
+		t.Fatalf("both versions should mount the same storage:\n%s", data)
+	}
+}
+
+func TestRepositoryWithoutDockerfileIsDetected(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_REPO", "node")
+	id := h.deploy()
+	log := h.value(`SELECT string_agg(line, E'\n') FROM logs WHERE deployment_id=$1`, id)
+	if h.status(id) != "healthy" || !strings.Contains(log, "Node.js") || !strings.Contains(log, "RUN npm run build") {
+		t.Fatalf("status %s:\n%s", h.status(id), log)
+	}
+}
+
+func TestImageApplicationIsPulledNotBuilt(t *testing.T) {
+	h := newHarness(t)
+	h.exec(`UPDATE apps SET image='nginx:alpine'`)
+	id := h.deploy()
+	data, _ := os.ReadFile(h.log)
+	if h.status(id) != "healthy" || !h.ran("docker pull nginx:alpine") || strings.Contains(string(data), "git clone") {
+		t.Fatalf("status %s:\n%s", h.status(id), data)
 	}
 }
 
