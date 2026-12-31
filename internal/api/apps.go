@@ -20,6 +20,13 @@ type appView struct {
 	Status  string      `json:"status"`
 	Current *deployment `json:"current"`
 	Latest  *deployment `json:"latest"`
+	// History is the outcome of recent deployments, oldest first.
+	History []outcome `json:"history"`
+}
+
+type outcome struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
 }
 
 type deployment struct {
@@ -97,6 +104,14 @@ func (s *Server) apps(ctx context.Context, id *int64) ([]appView, error) {
 		list, err := s.deployments(ctx, `WHERE d.app_id=$1 AND (d.id=a.current_deployment_id
 			OR d.id=(SELECT max(id) FROM deployments WHERE app_id=$1)) ORDER BY d.id DESC`, a.ID)
 		if err != nil {
+			return nil, err
+		}
+		rows, err := s.DB.Query(ctx, `SELECT id, status FROM (
+			SELECT id, status FROM deployments WHERE app_id=$1 ORDER BY id DESC LIMIT 16) recent ORDER BY id`, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		if a.History, err = pgx.CollectRows(rows, pgx.RowToStructByPos[outcome]); err != nil {
 			return nil, err
 		}
 		for j := range list {

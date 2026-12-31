@@ -1,59 +1,74 @@
 import { Link } from 'react-router'
-import type { App, Deployment, Event } from '../api'
-import { DeploymentTable, Empty, Loaded, PageHeader, useData } from '../ui'
-import { AppTable } from './Applications'
-import { ActivityList } from './System'
+import { ArrowRight, Check, CircleCheck, Container, LoaderCircle, Plus, Rocket, TriangleAlert } from 'lucide-react'
+import type { App, Deployment } from '../api'
+import { AppList, DeploymentList } from '../components/apps'
+import { GitHubIcon } from '../components/icons'
+import { Alert, isActive, Loaded, useData, useTitle } from '../ui'
 
-type Data = { apps: App[]; deployments: Deployment[]; activity: Event[]; docker: string }
-type Usage = { name: string; cpu: string; memory: string }
+type Data = { apps: App[]; deployments: Deployment[]; docker: string }
+
+export const needsAttention = (a: App) => a.status === 'down' || a.latest?.status === 'failed'
+
+/** The most important thing about the server right now, in one sentence. */
+function headline(apps: App[]) {
+  const attention = apps.filter(needsAttention).length
+  const running = apps.filter((a) => a.latest && isActive(a.latest.status)).length
+  if (!apps.length) return { icon: Rocket, tone: 'idle', text: 'Ready for your first deployment' }
+  if (attention) return { icon: TriangleAlert, tone: 'bad', text: attention === 1 ? '1 application needs attention' : `${attention} applications need attention` }
+  if (running) return { icon: LoaderCircle, tone: 'info', text: running === 1 ? '1 deployment in progress' : `${running} deployments in progress` }
+  if (!apps.some((a) => a.current)) return { icon: Rocket, tone: 'idle', text: 'Nothing is live yet' }
+  return { icon: CircleCheck, tone: 'ok', text: 'Everything is running' }
+}
 
 export function Overview() {
   const state = useData<Data>('/overview')
+  useTitle('Overview')
   return (
-    <>
-      <PageHeader title="Overview">
-        <Link className="button primary" to="/apps/new">New application</Link>
-      </PageHeader>
-      <Loaded state={state}>
-        {({ apps, deployments, activity, docker }) => {
-          const count = (test: (a: App) => boolean) => apps.filter(test).length
-          const attention = count((a) => a.status === 'down' || a.latest?.status === 'failed')
-          return (
-            <>
-              {!docker && (
-                <div className="alert" role="alert">
-                  <p>Docker is unreachable, so nothing can be deployed. Start Docker on the server and this page will update.</p>
+    <Loaded state={state}>
+      {({ apps, deployments, docker }) => {
+        const status = headline(apps)
+        const live = apps.filter((a) => a.status === 'healthy').length
+        return (
+          <>
+            <header className="page-header">
+              <span className={`tile large tone-${status.tone}`}>
+                <status.icon size={22} className={status.tone === 'info' ? 'spin' : ''} aria-hidden="true" />
+              </span>
+              <div className="grow">
+                <h1>{status.text}</h1>
+                <div className="meta">
+                  <span>{live} of {apps.length} applications live</span>
+                  <span className="inline">
+                    <Container size={15} aria-hidden="true" /> {docker ? `Docker ${docker}` : 'Docker offline'}
+                  </span>
                 </div>
-              )}
-              {!apps.some((a) => a.current) && <Onboarding apps={apps} />}
-              <dl className="stats">
-                <div><dt>Applications</dt><dd>{apps.length}</dd></div>
-                <div><dt>Healthy</dt><dd>{count((a) => a.status === 'healthy')}</dd></div>
-                <div><dt>Need attention</dt><dd className={attention ? 'danger-text' : ''}>{attention}</dd></div>
-                <div><dt>Docker</dt><dd>{docker || 'Offline'}</dd></div>
-              </dl>
-              {apps.length > 0 && (
-                <>
-                  <section>
-                    <h2>Applications</h2>
-                    <AppTable apps={apps} />
-                  </section>
-                  <section>
-                    <h2>Recent deployments</h2>
-                    <DeploymentTable items={deployments} showApp />
-                  </section>
-                  <Resources />
-                </>
-              )}
-              <section>
-                <h2>Recent activity</h2>
-                <ActivityList events={activity} />
-              </section>
-            </>
-          )
-        }}
-      </Loaded>
-    </>
+              </div>
+              <Link className="button primary" to="/apps/new"><Plus size={16} aria-hidden="true" /> New application</Link>
+            </header>
+            {!docker && <Alert title="Docker is unreachable" detail="Nothing can be deployed until it runs. Start Docker on the server and this page will update." />}
+            {!apps.some((a) => a.current) && <Onboarding apps={apps} />}
+            {apps.length > 0 && (
+              <>
+                <section aria-labelledby="apps-title">
+                  <div className="section-head">
+                    <h2 id="apps-title">Applications</h2>
+                    <Link to="/apps">View all <ArrowRight size={14} aria-hidden="true" /></Link>
+                  </div>
+                  <AppList apps={apps.slice(0, 6)} />
+                </section>
+                <section aria-labelledby="deploys-title">
+                  <div className="section-head">
+                    <h2 id="deploys-title">Recent deployments</h2>
+                    <Link to="/activity">All activity <ArrowRight size={14} aria-hidden="true" /></Link>
+                  </div>
+                  <DeploymentList items={deployments.slice(0, 5)} showApp />
+                </section>
+              </>
+            )}
+          </>
+        )
+      }}
+    </Loaded>
   )
 }
 
@@ -61,68 +76,28 @@ function Onboarding({ apps }: { apps: App[] }) {
   const { data: github } = useData<{ login: string }>('/github', 0)
   const app = apps[0]
   const steps = [
-    { done: true, title: 'Create your account' },
-    {
-      done: Boolean(github?.login),
-      title: 'Connect GitHub (optional)',
-      help: 'Only needed for private repositories and to pick from a list.',
-      to: '/settings',
-      action: 'Connect',
-    },
-    { done: Boolean(app), title: 'Add an application', help: 'Any Git repository with a Dockerfile.', to: '/apps/new', action: 'Add' },
-    {
-      done: false,
-      title: 'Deploy it',
-      help: 'DEPLO builds the image and switches traffic once the app responds.',
-      to: app && `/apps/${app.id}`,
-      action: 'Open application',
-    },
+    { done: true, title: 'Create your account', help: 'Your server is secured.' },
+    { done: Boolean(github?.login), title: 'Connect GitHub', help: 'Optional. Needed for private repositories.', to: '/settings', action: 'Connect GitHub' },
+    { done: Boolean(app), title: 'Add an application', help: 'Any repository with a Dockerfile.', to: '/apps/new', action: 'Add application' },
+    { done: false, title: 'Go live', help: 'Traffic moves once your app responds.', to: app && `/apps/${app.id}`, action: 'Open application' },
   ]
+  const next = steps.findIndex((s) => !s.done && s.title !== 'Connect GitHub')
   return (
-    <section>
-      <h2>Get to your first deployment</h2>
-      <ol className="steps">
-        {steps.map((s) => (
-          <li key={s.title} className={s.done ? 'done' : ''}>
-            <div>
-              <strong>{s.title}</strong>
-              {s.help && !s.done && <p className="muted">{s.help}</p>}
-            </div>
-            {s.done ? <span className="muted">Done</span> : s.to && <Link to={s.to}>{s.action}</Link>}
+    <section aria-labelledby="start-title">
+      <div className="section-head">
+        <h2 id="start-title">Get to your first deployment</h2>
+        <span className="muted">{steps.filter((s) => s.done).length} of {steps.length} done</span>
+      </div>
+      <ol className="onboarding">
+        {steps.map((s, i) => (
+          <li key={s.title} className={s.done ? 'done' : i === next ? 'next' : ''}>
+            <span className="step-mark">{s.done ? <Check size={15} aria-label="Done" /> : i === 1 ? <GitHubIcon size={15} /> : i + 1}</span>
+            <strong>{s.title}</strong>
+            <p>{s.help}</p>
+            {!s.done && s.to && <Link className={i === next ? 'button primary small' : 'button small'} to={s.to}>{s.action}</Link>}
           </li>
         ))}
       </ol>
-    </section>
-  )
-}
-
-function Resources() {
-  const state = useData<Usage[]>('/resources', 10000)
-  return (
-    <section>
-      <h2>Resource usage</h2>
-      <Loaded state={state}>
-        {(rows) =>
-          rows.length ? (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Container</th><th>CPU</th><th>Memory</th></tr></thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.name}>
-                      <td><code>{r.name}</code></td>
-                      <td>{r.cpu}</td>
-                      <td>{r.memory}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty title="No containers are running" />
-          )
-        }
-      </Loaded>
     </section>
   )
 }

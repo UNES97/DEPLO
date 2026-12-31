@@ -299,7 +299,7 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 	file, err := filepath.EvalSymlinks(filepath.Join(root, j.dockerfile))
 	rel, relErr := filepath.Rel(root, file)
 	if err != nil || relErr != nil || !filepath.IsLocal(rel) {
-		return "", failure{fmt.Errorf("%s was not found in the repository", j.dockerfile),
+		return "", failure{fmt.Errorf("no Dockerfile found at %s in the repository", j.dockerfile),
 			"Add a Dockerfile to the repository or change the Dockerfile path in the application settings."}
 	}
 

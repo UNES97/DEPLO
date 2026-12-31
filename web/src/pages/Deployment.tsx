@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { Check, ChevronRight, CircleX, Container, Download, Globe, HeartPulse, LoaderCircle, Package, Play, RotateCcw, Square } from 'lucide-react'
 import { api, type Deployment } from '../api'
-import { Commit, deploymentLabel, duration, isActive, Loaded, Logs, PageHeader, StatusLabel, Time, useAction, useData, useDeploy } from '../ui'
+import { Commit } from '../components/apps'
+import { Logs } from '../components/logs'
+import { Alert, deploymentLabel, duration, isActive, Loaded, PageHeader, StatusBadge, Time, useAction, useData, useDeploy, useTitle } from '../ui'
 
 export function DeploymentPage() {
   const { id } = useParams()
@@ -9,16 +12,68 @@ export function DeploymentPage() {
   return <Loaded state={state}>{(d) => <Detail key={d.id} initial={d} />}</Loaded>
 }
 
-const stages = ['queued', 'building', 'deploying', 'healthy'] as const
+// Each stage begins when the engine writes the matching line to the log.
+const buildStages = [
+  { label: 'Clone', icon: Download, starts: 'Cloning ' },
+  { label: 'Build', icon: Package, starts: 'Building image ' },
+]
+const releaseStages = [
+  { label: 'Start', icon: Container, starts: 'Starting container ' },
+  { label: 'Health check', icon: HeartPulse, starts: 'Waiting for a response ' },
+  { label: 'Live', icon: Globe, starts: 'Deployment is live' },
+]
+const rollbackStages = [{ label: 'Reuse image', icon: RotateCcw, starts: 'Reusing image ' }]
+
+function Stages({ d, lines }: { d: Deployment; lines: string[] }) {
+  const stages = [...(d.trigger === 'rollback' ? rollbackStages : buildStages), ...releaseStages]
+  let reached = -1
+  stages.forEach((s, i) => {
+    if (lines.some((l) => l.startsWith(s.starts))) reached = i
+  })
+  const stopped = d.status === 'failed' || d.status === 'cancelled'
+  // A known commit means cloning succeeded, so a failure right after it belongs to the build.
+  if (stopped && reached === 0 && d.trigger !== 'rollback' && d.commitSha) reached = 1
+
+  return (
+    <ol className="stages" aria-label="Progress">
+      {stages.map((s, i) => {
+        const state =
+          d.status === 'healthy' || i < reached ? 'done'
+          : i === reached && stopped ? 'failed'
+          : i === reached ? 'current'
+          : 'waiting'
+        const Icon = state === 'done' ? Check : state === 'failed' ? CircleX : state === 'current' ? LoaderCircle : s.icon
+        return (
+          <li key={s.label} className={state} aria-current={state === 'current' ? 'step' : undefined}>
+            <span className="node"><Icon size={17} className={state === 'current' ? 'spin' : ''} aria-hidden="true" /></span>
+            <span>{s.label}<span className="visually-hidden">: {state}</span></span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/** Re-renders every second while a deployment runs, so its duration counts up. */
+function useTicking(active: boolean) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setTick((t) => t + 1), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+}
 
 function Detail({ initial }: { initial: Deployment }) {
   // The log stream reports status changes sooner than polling does.
   const [streamed, setStreamed] = useState<Deployment>()
+  const [lines, setLines] = useState<string[]>([])
   const d = streamed && !streamed.finishedAt ? streamed : initial.finishedAt ? initial : (streamed ?? initial)
   const navigate = useNavigate()
   const { busy, run } = useAction()
-  const redeploy = useDeploy(d.appId)
-  const reached = stages.indexOf(d.status as (typeof stages)[number])
+  const redeploy = useDeploy()
+  useTicking(isActive(d.status))
+  useTitle(`${d.appName} #${d.id}`)
 
   const rollback = () =>
     run(async () => {
@@ -29,58 +84,44 @@ function Detail({ initial }: { initial: Deployment }) {
   return (
     <>
       <p className="crumbs">
-        <Link to={`/apps/${d.appId}`}>{d.appName}</Link> / <Link to={`/apps/${d.appId}/deployments`}>Deployments</Link>
+        <Link to="/apps">Applications</Link> <ChevronRight size={13} aria-hidden="true" />
+        <Link to={`/apps/${d.appId}`}>{d.appName}</Link> <ChevronRight size={13} aria-hidden="true" />
+        Deployment #{d.id}
       </p>
-      <PageHeader title={`Deployment #${d.id}`} meta={<StatusLabel status={d.status} label={deploymentLabel(d)} />}>
+      <PageHeader
+        title={<>Deployment #{d.id} <StatusBadge status={d.status} label={deploymentLabel(d)} /></>}
+        meta={
+          <>
+            <Commit d={d} />
+            <span>{d.trigger === 'rollback' ? 'Rollback with current variables' : 'Started manually'} <Time at={d.createdAt} /></span>
+            <span className="tabular">{isActive(d.status) ? 'Running for' : 'Took'} {duration(d)}</span>
+          </>
+        }
+      >
         {isActive(d.status) && (
           <button disabled={busy} onClick={() => run(() => api(`/deployments/${d.id}/cancel`, 'POST'), 'Cancellation requested.')}>
-            Cancel deployment
+            <Square size={13} aria-hidden="true" /> Cancel deployment
           </button>
         )}
         {d.status === 'healthy' && !d.live && !d.imageRemoved && (
-          <button className="primary" disabled={busy} onClick={rollback}>Roll back to this version</button>
+          <button className="primary" disabled={busy} onClick={rollback}><RotateCcw size={15} aria-hidden="true" /> Roll back to this version</button>
         )}
         {(d.status === 'failed' || d.status === 'cancelled') && (
-          <button className="primary" disabled={redeploy.busy} onClick={redeploy.deploy}>Deploy latest commit</button>
+          <button className="primary" disabled={redeploy.busy} onClick={() => redeploy.deploy(d.appId)}>
+            <Play size={15} aria-hidden="true" /> Deploy latest commit
+          </button>
         )}
       </PageHeader>
 
-      {reached >= 0 && d.status !== 'healthy' && (
-        <ol className="progress" aria-label="Progress">
-          {stages.map((s, i) => (
-            <li key={s} className={i < reached ? 'done' : i === reached ? 'current' : ''} aria-current={i === reached ? 'step' : undefined}>
-              {s[0].toUpperCase() + s.slice(1)}
-            </li>
-          ))}
-        </ol>
+      <Stages d={d} lines={lines} />
+      {d.status === 'failed' && (
+        <Alert title={d.error} detail={<>{d.hint} <span className="muted">The previous live version, if any, was left running.</span></>} />
       )}
       {d.status === 'healthy' && !d.live && d.imageRemoved && (
-        <p className="muted">Rollback is not available: only the images of the last 5 successful versions are kept.</p>
-      )}
-      {d.status === 'failed' && (
-        <div className="alert" role="alert">
-          <div>
-            <p><strong>{d.error}</strong></p>
-            {d.hint && <p>{d.hint}</p>}
-            <p className="muted">The previous live version, if any, was left running.</p>
-          </div>
-        </div>
+        <p className="note">Rollback is not available: only the images of the last 5 successful versions are kept.</p>
       )}
 
-      <dl className="details">
-        <dt>Commit</dt>
-        <dd><Commit d={d} /></dd>
-        <dt>Trigger</dt>
-        <dd>{d.trigger === 'rollback' ? 'Rollback (reuses a built image with the current variables)' : 'Manual'}</dd>
-        <dt>Created</dt>
-        <dd><Time at={d.createdAt} /></dd>
-        <dt>Duration</dt>
-        <dd>{duration(d)}</dd>
-      </dl>
-      <section>
-        <h2>Build and release log</h2>
-        <Logs path={`/deployments/${d.id}/logs`} onStatus={setStreamed} empty="No output was recorded." />
-      </section>
+      <Logs name={`deployment-${d.id}`} path={`/deployments/${d.id}/logs`} onStatus={setStreamed} onLines={setLines} empty="No output was recorded." />
     </>
   )
 }

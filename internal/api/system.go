@@ -55,7 +55,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	// An empty version tells the interface that Docker is unreachable.
 	version, _ := deploy.Output(dockerCtx, "docker", "version", "--format", "{{.Server.Version}}")
-	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "docker": version})
+	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "docker": version, "appUrl": s.AppURL})
 }
 
 type usage struct {

@@ -12,6 +12,7 @@ Self-hosted deployments for applications that have a Dockerfile.
 - Automatic image cleanup: the last 5 successful versions stay available for rollback
 - Stable `http://<app>.localhost:8081` addresses
 - Encrypted environment variables, runtime logs, resource usage and an activity history
+- A command menu and keyboard shortcuts, light and dark themes, searchable logs and `.env` import
 
 Not built yet: projects, managed databases, multiple servers, custom domains, TLS and deploy-on-push.
 
