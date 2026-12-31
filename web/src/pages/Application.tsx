@@ -155,6 +155,7 @@ function AppSettingsForm({ app, reload }: { app: App; reload: () => void }) {
   const [confirm, setConfirm] = useState('')
   const [form, setForm] = useState<AppSettings>({
     name: app.name, repoUrl: app.repoUrl, branch: app.branch, dockerfile: app.dockerfile, port: app.port, healthPath: app.healthPath,
+    memoryMb: app.memoryMb, healthTimeout: app.healthTimeout,
   })
 
   const save = (e: FormEvent) => {

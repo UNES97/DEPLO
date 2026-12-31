@@ -33,13 +33,15 @@ type deployment struct {
 	Error         string     `json:"error"`
 	Hint          string     `json:"hint"`
 	Live          bool       `json:"live"`
+	ImageRemoved  bool       `json:"imageRemoved"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	StartedAt     *time.Time `json:"startedAt"`
 	FinishedAt    *time.Time `json:"finishedAt"`
 }
 
 const deploymentSelect = `SELECT d.id, d.app_id, a.name, d.status, d.trigger, d.commit_sha, d.commit_message,
-	d.error, d.hint, a.current_deployment_id IS NOT DISTINCT FROM d.id, d.created_at, d.started_at, d.finished_at
+	d.error, d.hint, a.current_deployment_id IS NOT DISTINCT FROM d.id, d.image_removed,
+	d.created_at, d.started_at, d.finished_at
 	FROM deployments d JOIN apps a ON a.id=d.app_id `
 
 func (s *Server) deployments(ctx context.Context, where string, args ...any) ([]deployment, error) {
@@ -65,7 +67,7 @@ func running(ctx context.Context) (map[string]bool, error) {
 
 func (s *Server) apps(ctx context.Context, id *int64) ([]appView, error) {
 	rows, err := s.DB.Query(ctx, `SELECT a.id, a.name, a.slug, a.repo_url, a.branch, a.dockerfile, a.port, a.health_path,
-		COALESCE(c.container, '')
+		a.memory_mb, a.health_timeout, COALESCE(c.container, '')
 		FROM apps a LEFT JOIN deployments c ON c.id=a.current_deployment_id
 		WHERE $1::bigint IS NULL OR a.id=$1 ORDER BY a.name`, id)
 	if err != nil {
@@ -76,7 +78,8 @@ func (s *Server) apps(ctx context.Context, id *int64) ([]appView, error) {
 	for rows.Next() {
 		var a appView
 		var container string
-		if err := rows.Scan(&a.ID, &a.Name, &a.Slug, &a.RepoURL, &a.Branch, &a.Dockerfile, &a.Port, &a.HealthPath, &container); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Slug, &a.RepoURL, &a.Branch, &a.Dockerfile, &a.Port, &a.HealthPath,
+			&a.MemoryMB, &a.HealthTimeout, &container); err != nil {
 			return nil, err
 		}
 		containers[a.ID] = container
@@ -166,9 +169,9 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) error {
 		return bad(err.Error())
 	}
 	var id int64
-	err := s.DB.QueryRow(r.Context(), `INSERT INTO apps (name, slug, repo_url, branch, dockerfile, port, health_path)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-		in.Name, deploy.Slug(in.Name), in.RepoURL, in.Branch, in.Dockerfile, in.Port, in.HealthPath).Scan(&id)
+	err := s.DB.QueryRow(r.Context(), `INSERT INTO apps (name, slug, repo_url, branch, dockerfile, port, health_path, memory_mb, health_timeout)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		in.Name, deploy.Slug(in.Name), in.RepoURL, in.Branch, in.Dockerfile, in.Port, in.HealthPath, in.MemoryMB, in.HealthTimeout).Scan(&id)
 	if uniqueViolation(err, "apps_slug_key") {
 		return conflict("An application with a similar name already exists.")
 	} else if err != nil {
@@ -192,8 +195,9 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) error {
 	if err := in.Normalize(); err != nil {
 		return bad(err.Error())
 	}
-	_, err = s.DB.Exec(r.Context(), `UPDATE apps SET name=$2, repo_url=$3, branch=$4, dockerfile=$5, port=$6, health_path=$7 WHERE id=$1`,
-		app.ID, in.Name, in.RepoURL, in.Branch, in.Dockerfile, in.Port, in.HealthPath)
+	_, err = s.DB.Exec(r.Context(), `UPDATE apps SET name=$2, repo_url=$3, branch=$4, dockerfile=$5, port=$6, health_path=$7,
+		memory_mb=$8, health_timeout=$9 WHERE id=$1`,
+		app.ID, in.Name, in.RepoURL, in.Branch, in.Dockerfile, in.Port, in.HealthPath, in.MemoryMB, in.HealthTimeout)
 	if err != nil {
 		return err
 	}

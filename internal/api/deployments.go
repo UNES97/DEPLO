@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/UNES97/DEPLO/internal/deploy"
 )
@@ -40,11 +43,13 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) error {
 	var name string
 	err = s.DB.QueryRow(r.Context(), `WITH created AS (
 			INSERT INTO deployments (app_id, trigger, image, port, commit_sha, commit_message)
-			SELECT app_id, 'rollback', image, port, commit_sha, commit_message FROM deployments WHERE id=$1 AND status='healthy'
+			SELECT app_id, 'rollback', image, port, commit_sha, commit_message FROM deployments WHERE id=$1 AND status='healthy' AND NOT image_removed
 			RETURNING id, app_id)
 		SELECT c.id, c.app_id, a.name FROM created c JOIN apps a ON a.id=c.app_id`, source).Scan(&id, &appID, &name)
 	if uniqueViolation(err, "deployments_one_active") {
 		return conflict(alreadyRunning)
+	} else if errors.Is(err, pgx.ErrNoRows) {
+		return conflict("This version can no longer be rolled back to.")
 	} else if err != nil {
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/UNES97/DEPLO/internal/secret"
@@ -39,8 +40,11 @@ type job struct {
 	id, appID                                            int64
 	trigger, image, slug, repo, branch, dockerfile, name string
 	health, env                                          string
-	port                                                 int
+	port, memoryMB, healthTimeout                        int
 }
+
+// keepImages is how many successful versions of each application can be rolled back to, including the live one.
+const keepImages = 5
 
 // failure carries a suggestion alongside the error shown to the user.
 type failure struct {
@@ -116,9 +120,10 @@ func (e *Engine) next(parent context.Context) bool {
 			WHERE id = (SELECT id FROM deployments WHERE status='queued' ORDER BY id LIMIT 1)
 			RETURNING id, app_id, trigger, image, port)
 		SELECT c.id, c.app_id, c.trigger, c.image, a.slug, a.repo_url, a.branch, a.dockerfile, a.name, a.health_path, a.env,
-			CASE WHEN c.port > 0 THEN c.port ELSE a.port END
+			CASE WHEN c.port > 0 THEN c.port ELSE a.port END, a.memory_mb, a.health_timeout
 		FROM claimed c JOIN apps a ON a.id=c.app_id`).Scan(
-		&j.id, &j.appID, &j.trigger, &j.image, &j.slug, &j.repo, &j.branch, &j.dockerfile, &j.name, &j.health, &j.env, &j.port)
+		&j.id, &j.appID, &j.trigger, &j.image, &j.slug, &j.repo, &j.branch, &j.dockerfile, &j.name, &j.health, &j.env, &j.port,
+		&j.memoryMB, &j.healthTimeout)
 	if err == nil {
 		e.running[j.id] = cancel
 	}
@@ -149,7 +154,36 @@ func (e *Engine) next(parent context.Context) bool {
 		e.exec(`UPDATE deployments SET status=$2, error=$3, hint=$4, finished_at=now() WHERE id=$1`, j.id, status, message, hint)
 		e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d %s", j.id, status))
 	}
+	e.pruneImages(context.Background(), j.appID)
 	return true
+}
+
+// pruneImages removes images of failed deployments and of versions too old to roll back to.
+func (e *Engine) pruneImages(ctx context.Context, appID int64) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	rows, err := e.DB.Query(ctx, `SELECT DISTINCT image FROM deployments
+		WHERE app_id=$1 AND image<>'' AND NOT image_removed AND image NOT IN (
+			SELECT image FROM deployments WHERE app_id=$1 AND status='healthy' AND image<>''
+			GROUP BY image ORDER BY max(id) DESC LIMIT $2)
+		AND image NOT IN (
+			SELECT image FROM deployments WHERE app_id=$1 AND status IN ('queued','building','deploying'))`, appID, keepImages)
+	if err != nil {
+		log.Printf("listing old images: %v", err)
+		return
+	}
+	images, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		log.Printf("listing old images: %v", err)
+		return
+	}
+	for _, image := range images {
+		if _, err := Output(ctx, "docker", "rmi", image); err != nil && !strings.Contains(err.Error(), "No such image") {
+			log.Printf("removing image %s: %v", image, err)
+			continue
+		}
+		e.exec(`UPDATE deployments SET image_removed=true WHERE app_id=$1 AND image=$2`, appID, image)
+	}
 }
 
 // Cancel stops a queued or running deployment. It reports false if it already finished.
@@ -302,7 +336,7 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 
 	args := []string{"run", "-d", "--name", container,
 		"--label", "deplo.app=" + strconv.FormatInt(j.appID, 10), "--label", "deplo.managed=true",
-		"--restart", "unless-stopped", "--memory", "512m", "--security-opt", "no-new-privileges",
+		"--restart", "unless-stopped", "--memory", fmt.Sprintf("%dm", j.memoryMB), "--security-opt", "no-new-privileges",
 		"--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--env-file", file.Name()}
 	if e.Network != "" {
 		args = append(args, "--network", e.Network)
@@ -320,7 +354,7 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 	}
 	logf(fmt.Sprintf("Waiting for a response on port %d%s", j.port, j.health))
 	client := http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(time.Duration(j.healthTimeout) * time.Second); time.Now().Before(deadline); {
 		state, err := Output(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", container)
 		if err != nil || state != "true 0" {
 			return failure{errors.New("the application exited during startup"),
@@ -343,7 +377,7 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 		case <-time.After(time.Second):
 		}
 	}
-	return failure{errors.New("the health check did not pass within 60 seconds"),
+	return failure{fmt.Errorf("the health check did not pass within %d seconds", j.healthTimeout),
 		fmt.Sprintf("Make sure the app listens on 0.0.0.0:%d (not localhost) and that %s does not return a server error.", j.port, j.health)}
 }
 

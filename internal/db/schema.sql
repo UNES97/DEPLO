@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS logs (
 );
 CREATE INDEX IF NOT EXISTS logs_deployment ON logs (deployment_id, id);
 
+-- Columns added after the first release, for databases that already exist.
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS memory_mb int NOT NULL DEFAULT 512;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS health_timeout int NOT NULL DEFAULT 60;
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS image_removed boolean NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS activity (
     id       bigserial PRIMARY KEY,
     app_id   bigint REFERENCES apps(id) ON DELETE SET NULL,

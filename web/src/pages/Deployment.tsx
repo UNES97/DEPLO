@@ -37,7 +37,7 @@ function Detail({ initial }: { initial: Deployment }) {
             Cancel deployment
           </button>
         )}
-        {d.status === 'healthy' && !d.live && (
+        {d.status === 'healthy' && !d.live && !d.imageRemoved && (
           <button className="primary" disabled={busy} onClick={rollback}>Roll back to this version</button>
         )}
         {(d.status === 'failed' || d.status === 'cancelled') && (
@@ -53,6 +53,9 @@ function Detail({ initial }: { initial: Deployment }) {
             </li>
           ))}
         </ol>
+      )}
+      {d.status === 'healthy' && !d.live && d.imageRemoved && (
+        <p className="muted">Rollback is not available: only the images of the last 5 successful versions are kept.</p>
       )}
       {d.status === 'failed' && (
         <div className="alert" role="alert">

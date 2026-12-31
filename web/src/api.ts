@@ -11,6 +11,7 @@ export type Deployment = {
   error: string
   hint: string
   live: boolean
+  imageRemoved: boolean
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
@@ -23,6 +24,8 @@ export type AppSettings = {
   dockerfile: string
   port: number
   healthPath: string
+  memoryMb: number
+  healthTimeout: number
 }
 
 export type App = AppSettings & {

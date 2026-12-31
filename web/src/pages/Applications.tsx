@@ -88,6 +88,16 @@ export function AppFields({ value, onChange }: { value: AppSettings; onChange: (
           <input value={value.healthPath} onChange={(e) => set({ healthPath: e.target.value })} />
           <small>A new version receives traffic only after this path answers without a server error.</small>
         </label>
+        <label>
+          Health check timeout (seconds)
+          <input type="number" required min={5} max={600} value={value.healthTimeout || ''} onChange={(e) => set({ healthTimeout: Number(e.target.value) })} />
+          <small>Increase this if your app is slow to start.</small>
+        </label>
+        <label>
+          Memory limit (MB)
+          <input type="number" required min={64} max={65536} value={value.memoryMb || ''} onChange={(e) => set({ memoryMb: Number(e.target.value) })} />
+          <small>The container is stopped and restarted if it uses more than this.</small>
+        </label>
       </details>
     </>
   )
@@ -127,7 +137,7 @@ export function NewApplication() {
   const navigate = useNavigate()
   const { busy, run } = useAction()
   const github = useData<{ login: string }>('/github', 0)
-  const [form, setForm] = useState<AppSettings>({ name: '', repoUrl: '', branch: '', dockerfile: 'Dockerfile', port: 3000, healthPath: '/' })
+  const [form, setForm] = useState<AppSettings>({ name: '', repoUrl: '', branch: '', dockerfile: 'Dockerfile', port: 3000, healthPath: '/', memoryMb: 512, healthTimeout: 60 })
 
   const create = (e: FormEvent) => {
     e.preventDefault()

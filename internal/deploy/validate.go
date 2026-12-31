@@ -22,6 +22,9 @@ type App struct {
 	Dockerfile string `json:"dockerfile"`
 	Port       int    `json:"port"`
 	HealthPath string `json:"healthPath"`
+	MemoryMB   int    `json:"memoryMb"`
+	// HealthTimeout is how many seconds a new version has to pass its health check.
+	HealthTimeout int `json:"healthTimeout"`
 }
 
 // Normalize trims input, fills defaults and rejects values that are unsafe to pass to git or Docker.
@@ -36,6 +39,18 @@ func (a *App) Normalize() error {
 	}
 	if a.HealthPath == "" {
 		a.HealthPath = "/"
+	}
+	if a.MemoryMB == 0 {
+		a.MemoryMB = 512
+	}
+	if a.HealthTimeout == 0 {
+		a.HealthTimeout = 60
+	}
+	if a.MemoryMB < 64 || a.MemoryMB > 65536 {
+		return errors.New("memory limit must be between 64 and 65536 MB")
+	}
+	if a.HealthTimeout < 5 || a.HealthTimeout > 600 {
+		return errors.New("health check timeout must be between 5 and 600 seconds")
 	}
 	if Slug(a.Name) == "" || len(a.Name) > 60 {
 		return errors.New("name must be 1 to 60 characters and contain a letter or number")

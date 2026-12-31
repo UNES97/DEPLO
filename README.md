@@ -8,6 +8,8 @@ Self-hosted deployments for applications that have a Dockerfile.
 - Public Git repositories over HTTPS, and private GitHub repositories with an access token
 - Manual deployments with live build logs, cancellation and rollback
 - A new version receives traffic only after it passes a health check
+- A memory limit and health check timeout for each application
+- Automatic image cleanup: the last 5 successful versions stay available for rollback
 - Stable `http://<app>.localhost:8081` addresses
 - Encrypted environment variables, runtime logs, resource usage and an activity history
 
@@ -52,6 +54,13 @@ Requires Go 1.26+, Node 24+, Git, Docker and PostgreSQL.
 cd web && npm ci && npm run build && cd ..   # the Go binary embeds web/dist
 go test ./...
 DEPLO_SECRET_KEY=<32+ characters> go run ./cmd/deplo
+```
+
+The deployment engine tests need a PostgreSQL database and are skipped without one. They use a throwaway
+schema, and stand-ins for `git` and `docker`:
+
+```sh
+DEPLO_TEST_DATABASE_URL=postgres://user:password@localhost:5432/dbname?sslmode=disable go test ./...
 ```
 
 For UI work, run `npm run dev` in `web/`. It proxies `/api` to port 8080.

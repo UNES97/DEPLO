@@ -14,6 +14,8 @@ func TestNormalizeRejectsUnsafeInput(t *testing.T) {
 		"option as branch":   func(a *App) { a.Branch = "--upload-pack=id" },
 		"escaping path":      func(a *App) { a.Dockerfile = "../Dockerfile" },
 		"bad port":           func(a *App) { a.Port = 70000 },
+		"tiny memory limit":  func(a *App) { a.MemoryMB = 8 },
+		"endless timeout":    func(a *App) { a.HealthTimeout = 3600 },
 	} {
 		a := valid
 		mutate(&a)
