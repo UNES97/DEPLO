@@ -68,11 +68,15 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	databases, links, err := s.links(ctx, apps)
+	if err != nil {
+		return err
+	}
 	dockerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// An empty version tells the interface that Docker is unreachable.
 	version, _ := deploy.Output(dockerCtx, "docker", "version", "--format", "{{.Server.Version}}")
-	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "days": days, "docker": version, "appUrl": s.AppURL})
+	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "days": days, "links": links, "databases": databases, "docker": version, "appUrl": s.AppURL})
 }
 
 type usage struct {

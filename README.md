@@ -23,6 +23,7 @@ Self-hosted deployments from a Git repository or a Docker image.
 - Notifications by Slack, Discord, Telegram or email
 - Memory limits, encrypted environment variables, runtime logs and an activity history
 - A dashboard with an hour of CPU and memory history for every application, Compose service and database
+- A server map showing which applications visitors reach and which databases each one uses
 
 Not built yet: a web terminal, scheduled tasks, multiple servers, teams and a public API.
 

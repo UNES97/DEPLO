@@ -5,6 +5,19 @@ import (
 	"time"
 )
 
+func TestMentionsHost(t *testing.T) {
+	for value, want := range map[string]bool{
+		"deplo-db-main": true,
+		"postgres://app:x@deplo-db-main:5432/app": true,
+		"deplo-db-main-2":                         false,
+		"old-deplo-db-main":                       false,
+	} {
+		if got := mentions(value, "deplo-db-main"); got != want {
+			t.Errorf("%s: %v", value, got)
+		}
+	}
+}
+
 func TestResourceHistory(t *testing.T) {
 	containers := []usage{
 		{AppID: 1, CPU: "1.5%", Memory: "100MiB / 512MiB"},

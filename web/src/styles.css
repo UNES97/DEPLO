@@ -473,6 +473,22 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .service-list small, .service-list code { color: var(--muted); font-weight: 500; }
 .service-list button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
+/* Server map */
+.server-map { display: grid; grid-template-columns: 112px minmax(40px, 1fr) minmax(220px, 340px) minmax(40px, 1fr) minmax(220px, 340px); align-items: start; }
+.server-map.no-data { grid-template-columns: 112px minmax(40px, 240px) minmax(220px, 420px); justify-content: center; }
+.map-column { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.map-node { display: flex; align-items: center; gap: 10px; position: relative; flex: none; height: 60px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: opacity 0.15s; }
+.map-node .grow { display: grid; line-height: 1.35; }
+.map-node small { display: block; }
+.map-node:has(a:hover), .map-node:has(a:focus-visible) { border-color: var(--accent); }
+.map-visitors { justify-content: center; }
+.map-visitors .map-node { flex-direction: column; justify-content: center; gap: 4px; height: 84px; background: var(--ink); border-color: var(--ink-border); color: var(--ink-text); }
+.map-uses { display: none; }
+.map-wires { width: 100%; }
+.map-wires path { fill: none; stroke-width: 2.5; vector-effect: non-scaling-stroke; transition: opacity 0.15s; }
+.map-wires path.broken { stroke-dasharray: 5 5; }
+.map-wires path.faded, .map-node.faded { opacity: 0.22; }
+
 /* Dashboard */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 20px; }
 .hero > section { min-width: 0; margin: 0; }
@@ -616,6 +632,10 @@ dialog p { margin-bottom: 16px; }
   .deploy-rows > li { gap: 10px; padding-inline: 12px; }
   .deploy-rows > li > .pill { width: auto; }
   .deploy-when { display: none; }
+  /* Without room for lines, each application names its databases instead. */
+  .server-map, .server-map.no-data { grid-template-columns: minmax(0, 1fr); }
+  .map-visitors, .map-wires, .map-databases, .map-hint { display: none; }
+  .map-uses { display: block; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
   .save-bar { bottom: 90px; }
   .terminal-search { width: 100%; order: 5; }
 }

@@ -5,6 +5,7 @@ import type { App, Deployment, Event } from '../api'
 import { AppCards, DeploymentList } from '../components/apps'
 import { AreaChart, DeployChart, Gauge, MemoryMap, type Series } from '../components/charts'
 import { GitHubIcon } from '../components/icons'
+import { ServerMap, type Connection } from '../components/map'
 import { cpu, formatMemory, total, used, useResources } from '../components/resources'
 import { Avatar, colorOf } from '../identity'
 import { Alert, isActive, Loaded, Time, useData, useTitle } from '../ui'
@@ -15,6 +16,8 @@ type Data = {
   activity: Event[]
   days: { day: string; healthy: number; failed: number }[]
   docker: string
+  links: Connection[]
+  databases: { id: number; name: string; engine: string }[]
 }
 type Item = { id: number; name: string; engine: string; state: 'ready' | 'starting' | 'stopped' }
 
@@ -39,7 +42,7 @@ export function Overview() {
   useTitle('Overview')
   return (
     <Loaded state={state}>
-      {({ apps, deployments, activity, days, docker }) => {
+      {({ apps, deployments, activity, days, links, databases: mapped, docker }) => {
         const status = headline(apps)
         const live = apps.filter((a) => a.status === 'healthy').length
         const containers = resources?.containers ?? []
@@ -97,6 +100,17 @@ export function Overview() {
                 <Gauge label="Applications live" value={`${live} of ${apps.length}`} percent={apps.length ? (live / apps.length) * 100 : 0} />
               </section>
             </div>
+
+            {apps.length > 0 && (
+              <section className="panel" aria-labelledby="map-title">
+                <div className="section-head">
+                  <h2 id="map-title">Your server</h2>
+                  <span className="muted map-hint">Point at an app to follow its connections</span>
+                </div>
+                <ServerMap apps={apps} links={links}
+                  databases={mapped.map((d) => ({ ...d, state: databases?.find((x) => x.id === d.id)?.state }))} />
+              </section>
+            )}
 
             {apps.length > 0 && (
               <section aria-labelledby="apps-title">
