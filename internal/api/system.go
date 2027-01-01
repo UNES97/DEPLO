@@ -51,19 +51,28 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var week struct {
-		Total  int `json:"total"`
-		Failed int `json:"failed"`
+	type day struct {
+		Day     string `json:"day"`
+		Healthy int    `json:"healthy"`
+		Failed  int    `json:"failed"`
 	}
-	if err := s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status='failed') FROM deployments
-		WHERE created_at > now() - interval '7 days'`).Scan(&week.Total, &week.Failed); err != nil {
+	rows, err := s.DB.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'), count(d.id) FILTER (WHERE d.status='healthy'),
+		count(d.id) FILTER (WHERE d.status='failed')
+		FROM generate_series(current_date - 13, current_date, interval '1 day') day
+		LEFT JOIN deployments d ON d.created_at >= day AND d.created_at < day + interval '1 day'
+		GROUP BY day ORDER BY day`)
+	if err != nil {
+		return err
+	}
+	days, err := pgx.CollectRows(rows, pgx.RowToStructByPos[day])
+	if err != nil {
 		return err
 	}
 	dockerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// An empty version tells the interface that Docker is unreachable.
 	version, _ := deploy.Output(dockerCtx, "docker", "version", "--format", "{{.Server.Version}}")
-	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "week": week, "docker": version, "appUrl": s.AppURL})
+	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "days": days, "docker": version, "appUrl": s.AppURL})
 }
 
 type usage struct {
@@ -102,16 +111,29 @@ func (s *Server) ownContainers(ctx context.Context) (map[string]usage, error) {
 
 // resources is separate from overview because docker stats takes a couple of seconds.
 func (s *Server) resources(w http.ResponseWriter, r *http.Request) error {
+	// The background sampler keeps this recent, so pages do not wait for docker stats.
+	value, err := s.refresh(r.Context(), sampleEvery+5*time.Second)
+	if err != nil {
+		return err
+	}
+	return reply(w, 200, value)
+}
+
+// refresh measures unless the last measurement is younger than maxAge, and records it in the history.
+func (s *Server) refresh(ctx context.Context, maxAge time.Duration) (map[string]any, error) {
 	s.measured.Lock()
 	defer s.measured.Unlock()
-	if time.Since(s.measured.at) > 5*time.Second {
-		value, err := s.measure(r.Context())
+	if time.Since(s.measured.at) > maxAge {
+		value, err := s.measure(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		s.measured.value, s.measured.at = value, time.Now()
+		now := time.Now()
+		s.measured.history = addSample(s.measured.history, now, value["containers"].([]usage))
+		value["history"] = s.measured.history
+		s.measured.value, s.measured.at = value, now
 	}
-	return reply(w, 200, s.measured.value)
+	return s.measured.value, nil
 }
 
 func (s *Server) measure(ctx context.Context) (map[string]any, error) {

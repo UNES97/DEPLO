@@ -1,10 +1,13 @@
+import type { CSSProperties } from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowUpRight, Database, GitCommitHorizontal, History, KeyRound, PackagePlus, Play, Rocket, RotateCcw, Settings2, Trash2, Activity as Pulse,
+  ArrowUpRight, Database, GitCommitHorizontal, History, KeyRound, PackagePlus, Play, Plus, Rocket, RotateCcw, Settings2, Trash2, Activity as Pulse,
   type LucideIcon,
 } from 'lucide-react'
 import type { App, Deployment, Event } from '../api'
+import { Avatar, colorOf } from '../identity'
 import { deploymentLabel, duration, Empty, isActive, StatusBadge, statusLabel, Time, toneOf, useDeploy } from '../ui'
+import { Sparkline } from './charts'
 import { GitHubIcon, RepoIcon, sourceName } from './icons'
 import { AppMenu } from './menu'
 import { Memory, useResources } from './resources'
@@ -46,29 +49,26 @@ export function HistoryBars({ items }: { items: App['history'] }) {
 
 const slots = 12
 
-export function AppList({ apps }: { apps: App[] }) {
+export function AppCards({ apps }: { apps: App[] }) {
   const { busy, deploy } = useDeploy()
   const resources = useResources()
   return (
-    <div className="app-list">
-      <div className="app-head" aria-hidden="true">
-        <span />
-        <span>Application</span>
-        <span>Live version</span>
-        <span className="app-memory">Memory</span>
-        <span className="app-history">History</span>
-        <span>Status</span>
-        <span />
-      </div>
-      <ul className="rows app-rows">
-        {apps.map((a) => (
-          <li key={a.id}>
-            <span className="tile"><RepoIcon url={a.repoUrl} image={a.image} size={18} /></span>
-            <div className="app-name">
-              <Link to={`/apps/${a.id}`} className="title stretched">{a.name}</Link>
-              <span className="muted truncate">{sourceName(a)}</span>
+    <ul className="app-cards">
+      {apps.map((a) => {
+        const containers = resources?.containers.filter((c) => c.appId === a.id) ?? []
+        return (
+          <li key={a.id} style={{ '--id': colorOf('app', a.id) } as CSSProperties}>
+            <div className="app-card-top">
+              <Avatar kind="app" id={a.id} name={a.name} />
+              <div className="app-name grow">
+                <Link to={`/apps/${a.id}`} className="title stretched truncate">{a.name}</Link>
+                <span className="muted inline">
+                  <RepoIcon url={a.repoUrl} image={a.image} size={13} /> <span className="truncate">{sourceName(a)}</span>
+                </span>
+              </div>
+              <span className={`pill tone-${toneOf(a.status)}`}><StatusBadge status={a.status} /></span>
             </div>
-            <div className="app-live">
+            <div className="app-card-body">
               {a.current ? (
                 <>
                   <a href={a.url} target="_blank" rel="noreferrer" className="address">
@@ -78,33 +78,43 @@ export function AppList({ apps }: { apps: App[] }) {
                   <Commit d={a.current} />
                 </>
               ) : (
-                <span className="muted">No live version yet</span>
+                <>
+                  <strong className="muted">No live version yet</strong>
+                  <span className="muted">Deploy to give it an address.</span>
+                </>
               )}
-            </div>
-            <span className="app-memory">
-              <Memory containers={resources?.containers.filter((c) => c.appId === a.id) ?? []} />
-            </span>
-            <span className="app-history"><HistoryBars items={a.history} /></span>
-            <span className="app-status">
-              <StatusBadge status={a.status} />
               {a.current && a.latest?.status === 'failed' && (
                 <Link to={`/deployments/${a.latest.id}`} className="last-failed">Last deploy failed</Link>
               )}
-            </span>
-            <span className="app-actions">
-              {a.latest && isActive(a.latest.status) ? (
-                <Link className="button small" to={`/deployments/${a.latest.id}`}>Watch</Link>
-              ) : (
-                <button className="small" disabled={busy} onClick={() => deploy(a.id)} aria-label={`Deploy ${a.name}`}>
-                  <Play size={13} aria-hidden="true" /> Deploy
-                </button>
-              )}
-              <AppMenu app={a} />
-            </span>
+              <div className="app-card-usage">
+                <Sparkline history={resources?.history ?? []} id={`a${a.id}`} color={colorOf('app', a.id)} />
+                <Memory containers={containers} />
+              </div>
+            </div>
+            <div className="app-card-foot">
+              <HistoryBars items={a.history} />
+              <span className="app-actions">
+                {a.latest && isActive(a.latest.status) ? (
+                  <Link className="button small" to={`/deployments/${a.latest.id}`}>Watch</Link>
+                ) : (
+                  <button className="small" disabled={busy} onClick={() => deploy(a.id)} aria-label={`Deploy ${a.name}`}>
+                    <Play size={13} aria-hidden="true" /> Deploy
+                  </button>
+                )}
+                <AppMenu app={a} />
+              </span>
+            </div>
           </li>
-        ))}
-      </ul>
-    </div>
+        )
+      })}
+      <li className="app-card-new">
+        <Link to="/apps/new">
+          <Plus size={22} aria-hidden="true" />
+          <strong>New application</strong>
+          <span>From Git, a Docker image or one click</span>
+        </Link>
+      </li>
+    </ul>
   )
 }
 
@@ -114,7 +124,7 @@ export function DeploymentList({ items, showApp }: { items: Deployment[]; showAp
     <ul className="rows deploy-rows">
       {items.map((d) => (
         <li key={d.id} className="clickable">
-          <StatusBadge status={d.status} label={deploymentLabel(d)} />
+          {showApp && <Avatar kind="app" id={d.appId} name={d.appName} size="small" />}
           <div className="deploy-main">
             <Link to={`/deployments/${d.id}`} className="title stretched">
               {showApp ? `${d.appName} #${d.id}` : `Deployment #${d.id}`}
@@ -126,12 +136,12 @@ export function DeploymentList({ items, showApp }: { items: Deployment[]; showAp
             <Time at={d.createdAt} />
             <span>took {duration(d)}</span>
           </span>
+          <span className={`pill tone-${toneOf(d.status)}`}><StatusBadge status={d.status} label={deploymentLabel(d)} /></span>
         </li>
       ))}
     </ul>
   )
 }
-
 function eventIcon(message: string): LucideIcon | typeof GitHubIcon {
   if (message.startsWith('GitHub')) return GitHubIcon
   if (message.startsWith('Database') || message.includes('connected to')) return Database

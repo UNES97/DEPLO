@@ -12,7 +12,9 @@ export type Container = {
   service: string
 }
 
-export type Resources = { cpus: number; memory: number; containers: Container[] }
+export type Sample = { at: number; values: Record<string, { memory: number; cpu: number }> }
+
+export type Resources = { cpus: number; memory: number; containers: Container[]; history: Sample[] }
 
 // The last measurement, shown while a newly opened page waits for the next one.
 let last: Resources | undefined

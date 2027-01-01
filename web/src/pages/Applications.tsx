@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from 'react-router'
 import { Boxes, Plus, Search, SearchX } from 'lucide-react'
 import type { App } from '../api'
-import { AppList } from '../components/apps'
+import { AppCards } from '../components/apps'
 import { repoName } from '../components/icons'
 import { Empty, Loaded, PageHeader, useData, useTitle } from '../ui'
 import { needsAttention } from './Overview'
@@ -59,7 +59,7 @@ export function Applications() {
                   ))}
                 </div>
               </div>
-              {matches.length ? <AppList apps={matches} /> : <Empty icon={SearchX} title="No applications match" />}
+              {matches.length ? <AppCards apps={matches} /> : <Empty icon={SearchX} title="No applications match" />}
             </>
           )
         }}

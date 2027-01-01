@@ -78,6 +78,7 @@ func main() {
 		PublicIP:    os.Getenv("DEPLO_PUBLIC_IP"),
 		HTTPS:       acmeEmail != "",
 	}
+	go s.Sample(ctx)
 
 	var exists bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM admin)`).Scan(&exists); err != nil {

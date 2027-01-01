@@ -40,8 +40,9 @@ type Server struct {
 	// measured keeps the last docker stats, so that open pages share one measurement.
 	measured struct {
 		sync.Mutex
-		at    time.Time
-		value map[string]any
+		at      time.Time
+		value   map[string]any
+		history []sample
 	}
 }
 

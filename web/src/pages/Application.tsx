@@ -10,7 +10,9 @@ import { DomainFields, Previews, PushFields } from '../components/delivery'
 import { BuildFields, EnvEditor, PortField, RuntimeFields, SaveBar, settingsOf, StorageFields, toEnv, toRows } from '../components/forms'
 import { repoName, RepoIcon, sourceName } from '../components/icons'
 import { Logs } from '../components/logs'
-import { ContainerUsage, useResources } from '../components/resources'
+import { AreaChart } from '../components/charts'
+import { ContainerUsage, formatMemory, useResources } from '../components/resources'
+import { Avatar } from '../identity'
 import { Alert, CopyButton, Empty, isActive, Loaded, PageHeader, StatusBadge, Time, useAction, useData, useDeploy, useTitle } from '../ui'
 
 type Data = { app: App; deployments: Deployment[]; previews: App[] }
@@ -51,7 +53,7 @@ function Detail({ app, deployments, previews, tab, reload }: Data & { tab: strin
     <>
       <p className="crumbs"><Link to="/apps">Applications</Link> <ChevronRight size={13} aria-hidden="true" /> {app.name}</p>
       <PageHeader
-        lead={<span className="tile large"><RepoIcon url={app.repoUrl} image={app.image} size={24} /></span>}
+        lead={<Avatar kind="app" id={app.id} name={app.name} size="large" />}
         title={<>{app.name} <StatusBadge status={app.status} /></>}
         meta={
           app.image ? (
@@ -193,7 +195,9 @@ function ReleasePath({ app }: { app: App }) {
 
 function Summary({ app, deployments, previews }: Data) {
   const { current, latest } = app
-  const containers = useResources()?.containers.filter((c) => c.appId === app.id) ?? []
+  const resources = useResources()
+  const containers = resources?.containers.filter((c) => c.appId === app.id) ?? []
+  const series = [{ key: `a${app.id}`, kind: 'app' as const, id: app.id, name: app.name }]
   const facts: [string, ReactNode][] = [
     ['Source', sourceName(app)],
     ...(app.image ? [] : [['Branch', app.branch || 'Repository default'] as [string, ReactNode]]),
@@ -231,6 +235,16 @@ function Summary({ app, deployments, previews }: Data) {
       <Previews items={previews} />
       <div className="dashboard">
         <div>
+          <div className="chart-pair">
+            <section className="panel" aria-label="Memory">
+              <h2>Memory, last hour</h2>
+              <AreaChart history={resources?.history ?? []} series={series} metric="memory" format={formatMemory} />
+            </section>
+            <section className="panel" aria-label="CPU">
+              <h2>CPU, last hour</h2>
+              <AreaChart history={resources?.history ?? []} series={series} metric="cpu" format={(v) => `${v.toFixed(1)}%`} />
+            </section>
+          </div>
           <section aria-labelledby="recent-title">
             <div className="section-head">
               <h2 id="recent-title">Recent deployments</h2>
@@ -240,14 +254,12 @@ function Summary({ app, deployments, previews }: Data) {
           </section>
         </div>
         <aside aria-label="Application details">
-          <section className="panel">
-            <h2>Resource usage</h2>
-            {containers.length ? (
+          {containers.length > 1 && (
+            <section className="panel">
+              <h2>Memory by service</h2>
               <ContainerUsage containers={containers} name={(c) => c.service || c.owner} />
-            ) : (
-              <p className="muted">Shown while the application runs.</p>
-            )}
-          </section>
+            </section>
+          )}
           <section className="panel">
             <div className="section-head">
               <h2>Configuration</h2>

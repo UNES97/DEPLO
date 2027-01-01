@@ -8,6 +8,7 @@ import type { App, Status } from '../api'
 import { duration, isActive, NotifyContext, statusLabel, toneOf, useData, useDeploy } from '../ui'
 import { needsAttention } from '../pages/Overview'
 import { useTheme } from '../theme'
+import { Avatar } from '../identity'
 import { Logo } from './icons'
 import { Popover } from './popover'
 
@@ -108,9 +109,9 @@ export function Dock({ onSearch, onSignOut }: { onSearch: () => void; onSignOut:
                     {apps?.map((a) => (
                       <li key={a.id}>
                         <Link to={`/apps/${a.id}`}>
-                          <span className={`dot tone-${toneOf(a.status)}`} />
+                          <Avatar kind="app" id={a.id} name={a.name} size="small" />
                           <span className="grow truncate">{a.name}</span>
-                          <small>{statusLabel(a.status)}</small>
+                          <small className={`badge tone-${toneOf(a.status)}`}>{statusLabel(a.status)}</small>
                         </Link>
                         <button className="icon-button" aria-label={`Deploy ${a.name}`} title={`Deploy ${a.name}`}
                           disabled={busy || Boolean(a.latest && isActive(a.latest.status))} onClick={() => deploy(a.id)}>

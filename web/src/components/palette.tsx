@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { Activity, Boxes, Database, ExternalLink, LayoutDashboard, Play, Plus, Search, Settings, SunMoon } from 'lucide-react'
 import { api, type App } from '../api'
 import { useDeploy } from '../ui'
-import { RepoIcon } from './icons'
+import { Avatar } from '../identity'
 
 type Command = { group: string; label: string; icon: ReactNode; run: () => void }
 
@@ -26,7 +26,7 @@ export function Palette({ open, onClose, onToggleTheme }: { open: boolean; onClo
   const go = (path: string) => () => navigate(path)
   const icon = { size: 16, 'aria-hidden': true } as const
   const commands: Command[] = [
-    ...apps.map((a) => ({ group: 'Applications', label: a.name, icon: <RepoIcon url={a.repoUrl} image={a.image} />, run: go(`/apps/${a.id}`) })),
+    ...apps.map((a) => ({ group: 'Applications', label: a.name, icon: <Avatar kind="app" id={a.id} name={a.name} size="small" />, run: go(`/apps/${a.id}`) })),
     ...apps.map((a) => ({ group: 'Actions', label: `Deploy ${a.name}`, icon: <Play {...icon} />, run: () => void deploy(a.id) })),
     ...apps.filter((a) => a.current).map((a) => ({
       group: 'Actions', label: `Visit ${a.name}`, icon: <ExternalLink {...icon} />, run: () => void window.open(a.url, '_blank', 'noreferrer'),

@@ -1,9 +1,10 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ChevronRight, Database, Download, History, Link2, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { siMysql, siPostgresql, siRedis } from 'simple-icons'
 import { api, download, type App } from '../api'
 import { BrandIcon } from '../components/icons'
+import { colorOf } from '../identity'
 import { Alert, CopyButton, Empty, Loaded, PageHeader, Time, Toggle, useAction, useData, useTitle } from '../ui'
 
 type Engine = 'postgres' | 'mysql' | 'redis'
@@ -18,8 +19,8 @@ const engines = {
 
 const states = { ready: { label: 'Ready', tone: 'ok' }, starting: { label: 'Starting', tone: 'info' }, stopped: { label: 'Stopped', tone: 'bad' } }
 
-const Tile = ({ engine, large }: { engine: Engine; large?: boolean }) => (
-  <span className={large ? 'tile large' : 'tile'}><BrandIcon path={engines[engine].icon.path} size={large ? 24 : 18} /></span>
+const Tile = ({ id, engine }: { id: number; engine: Engine }) => (
+  <span className="avatar size-large" style={{ background: colorOf('database', id) }}><BrandIcon path={engines[engine].icon.path} size={24} /></span>
 )
 
 const State = ({ state }: { state: Item['state'] }) => <span className={`badge tone-${states[state].tone}`}><span className="dot" /> {states[state].label}</span>
@@ -52,18 +53,32 @@ export function Databases() {
       <Loaded state={state}>
         {(list) =>
           list.length ? (
-            <ul className="rows">
+            <ul className="db-cards">
               {list.map((d) => (
-                <li key={d.id} className="clickable">
-                  <Tile engine={d.engine} />
-                  <div className="app-name grow">
-                    <Link to={`/databases/${d.id}`} className="title stretched">{d.name}</Link>
-                    <span className="muted">{engines[d.engine].label}</span>
+                <li key={d.id} style={{ '--id': colorOf('database', d.id) } as CSSProperties}>
+                  <div className="app-card-top">
+                    <span className="avatar" style={{ background: 'var(--id)' }}>
+                      <BrandIcon path={engines[d.engine].icon.path} size={20} />
+                    </span>
+                    <div className="app-name grow">
+                      <Link to={`/databases/${d.id}`} className="title stretched truncate">{d.name}</Link>
+                      <span className="muted">{engines[d.engine].label}</span>
+                    </div>
+                    <span className={`pill tone-${states[d.state].tone}`}><State state={d.state} /></span>
                   </div>
-                  <span className="muted">{d.daily ? 'Daily backups' : 'No schedule'}</span>
-                  <State state={d.state} />
+                  <div className="app-card-foot">
+                    <span className="muted">{d.daily ? 'Backed up daily' : 'No backup schedule'}</span>
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </div>
                 </li>
               ))}
+              <li className="app-card-new">
+                <button onClick={open}>
+                  <Plus size={22} aria-hidden="true" />
+                  <strong>New database</strong>
+                  <span>PostgreSQL, MySQL or Redis</span>
+                </button>
+              </li>
             </ul>
           ) : (
             <Empty icon={Database} title="No databases yet">
@@ -141,7 +156,7 @@ function Detail({ database: db, backups, restorable, reload }: { database: Item;
   return (
     <>
       <p className="crumbs"><Link to="/databases">Databases</Link> <ChevronRight size={13} aria-hidden="true" /> {db.name}</p>
-      <PageHeader lead={<Tile engine={db.engine} large />} title={<>{db.name} <State state={db.state} /></>} meta={engines[db.engine].label}>
+      <PageHeader lead={<Tile id={db.id} engine={db.engine} />} title={<>{db.name} <State state={db.state} /></>} meta={engines[db.engine].label}>
         <button className="primary" disabled={busy || db.state !== 'ready'} onClick={() => act(() => api(`/databases/${db.id}/backups`, 'POST'), 'Backup created.')}>
           <History size={15} aria-hidden="true" /> {busy ? 'Working…' : 'Back up now'}
         </button>
