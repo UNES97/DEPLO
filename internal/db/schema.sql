@@ -70,6 +70,9 @@ ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_of bigint REFERENCES apps(id) 
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_pr int NOT NULL DEFAULT 0;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS stopped boolean NOT NULL DEFAULT false;
 ALTER TABLE deployments ADD COLUMN IF NOT EXISTS diagnosis jsonb;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS compose_file text NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS compose_service text NOT NULL DEFAULT '';
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS stack jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS apps_domain ON apps (domain) WHERE domain <> '';
 
 -- A push that arrives while a deployment runs waits its turn instead of being lost.

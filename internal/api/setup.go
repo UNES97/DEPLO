@@ -19,8 +19,13 @@ func (s *Server) inspect(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	in.Name, in.Port, in.Image = "inspect", 1, ""
+	composeFile := strings.TrimSpace(in.ComposeFile)
+	in.ComposeFile = ""
 	if err := in.Normalize(); err != nil {
 		return bad(err.Error())
+	}
+	if composeFile != "" && !filepath.IsLocal(composeFile) {
+		return bad("The Compose file must be inside the repository.")
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
@@ -33,7 +38,7 @@ func (s *Server) inspect(w http.ResponseWriter, r *http.Request) error {
 	if err := s.Engine.Clone(ctx, in.RepoURL, in.Branch, src, func(string) {}); err != nil {
 		return apiError{http.StatusUnprocessableEntity, "Could not read the repository. Check the URL, or connect GitHub if it is private."}
 	}
-	plan, err := deploy.Analyze(src, in.Dockerfile)
+	plan, err := deploy.Analyze(src, in.Dockerfile, composeFile)
 	if err != nil {
 		return err
 	}

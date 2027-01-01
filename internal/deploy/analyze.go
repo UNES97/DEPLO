@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -28,6 +29,26 @@ type Plan struct {
 	Generated string `json:"dockerfile"`
 	// Supported is false when there is neither a Dockerfile nor anything DEPLO knows how to build.
 	Supported bool `json:"supported"`
+	// Compose is set when the repository describes several services.
+	Compose *ComposePlan `json:"compose"`
+}
+
+// ComposePlan is what a Compose file would run.
+type ComposePlan struct {
+	File     string           `json:"file"`
+	Service  string           `json:"service"`
+	Port     int              `json:"port"`
+	Services []ComposeService `json:"services"`
+	Env      []EnvHint        `json:"env"`
+	// Recommended is true when the Compose file is the best way to run the repository.
+	Recommended bool `json:"recommended"`
+}
+
+type ComposeService struct {
+	Name  string `json:"name"`
+	Image string `json:"image"`
+	Built bool   `json:"built"`
+	Port  int    `json:"port"`
 }
 
 // EnvHint is a variable the code reads.
@@ -88,8 +109,9 @@ func (r repo) sources() []string {
 	return files
 }
 
-// Analyze inspects a cloned repository. dockerfile is the path the user configured.
-func Analyze(dir, dockerfile string) (Plan, error) {
+// Analyze inspects a cloned repository. dockerfile and composeFile are the paths the user configured;
+// without a composeFile the usual names are looked for.
+func Analyze(dir, dockerfile, composeFile string) (Plan, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return Plan{}, err
@@ -133,14 +155,20 @@ func Analyze(dir, dockerfile string) (Plan, error) {
 			p.Generated = "FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n" + nginx
 		}
 	}
-	if p.Framework == "" {
+	stack, note := composePlan(dir, composeFile)
+	if note != "" {
+		p.Notes = append(p.Notes, note)
+	}
+	if stack != nil {
+		built := slices.ContainsFunc(stack.Services, func(s ComposeService) bool { return s.Built })
+		stack.Recommended = composeFile != "" || p.Framework == "" || (p.Framework != "Dockerfile" && built)
+		p.Compose = stack
+	}
+	if p.Framework == "" && p.Compose == nil {
 		p.Supported = false
-		p.Notes = append(p.Notes, "DEPLO does not know how to build this yet. Add a Dockerfile to the repository.")
+		p.Notes = append(p.Notes, "DEPLO does not know how to build this yet. Add a Dockerfile or a Compose file to the repository.")
 		if r.has("composer.json") {
 			p.Notes = append(p.Notes, "PHP projects need a Dockerfile for now.")
-		}
-		if r.has("docker-compose.yml") || r.has("compose.yaml") {
-			p.Notes = append(p.Notes, "Docker Compose projects are not supported yet.")
 		}
 		return p, nil
 	}
@@ -148,6 +176,45 @@ func Analyze(dir, dockerfile string) (Plan, error) {
 	p.Env = r.variables(code.String())
 	p.Database = r.database(p.Env)
 	return p, nil
+}
+
+// composePlan summarises the Compose file. The note explains why an existing file cannot be used.
+func composePlan(dir, file string) (*ComposePlan, string) {
+	names := ComposeNames
+	if file != "" {
+		names = []string{file}
+	}
+	i := slices.IndexFunc(names, func(name string) bool {
+		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
+		return err == nil
+	})
+	if i < 0 {
+		if file != "" {
+			return nil, "No Compose file found at " + file + "."
+		}
+		return nil, ""
+	}
+	stack, missing, err := readStack(dir, names[i], nil, true)
+	if err != nil {
+		return nil, names[i] + " cannot be used: " + err.Error() + "."
+	}
+	service, port := stack.WebService()
+	// A file that only starts databases for local development is not a way to run the application.
+	if service == "" {
+		return nil, ""
+	}
+	plan := &ComposePlan{File: names[i], Service: service, Port: port, Services: []ComposeService{}, Env: []EnvHint{}}
+	for _, s := range stack.Services {
+		c := ComposeService{Name: s.Name, Image: s.Image, Built: s.Build != nil}
+		if len(s.Ports) > 0 {
+			c.Port = s.Ports[0]
+		}
+		plan.Services = append(plan.Services, c)
+	}
+	for _, name := range missing {
+		plan.Env = append(plan.Env, EnvHint{Name: name})
+	}
+	return plan, ""
 }
 
 var (

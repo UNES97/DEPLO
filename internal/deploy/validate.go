@@ -29,6 +29,9 @@ type App struct {
 	HealthTimeout int `json:"healthTimeout"`
 	// Image, when set, is a ready-made Docker image that is run instead of building a repository.
 	Image string `json:"image"`
+	// ComposeFile, when set, releases every service of that file; Service receives the visitors.
+	ComposeFile string `json:"composeFile"`
+	Service     string `json:"service"`
 	// Volumes are folders inside the container whose contents survive deployments.
 	Volumes    []string `json:"volumes"`
 	Domain     string   `json:"domain"`
@@ -51,6 +54,12 @@ func (a *App) Normalize() error {
 	a.Dockerfile = strings.TrimSpace(a.Dockerfile)
 	a.HealthPath = strings.TrimSpace(a.HealthPath)
 	a.Image = strings.TrimSpace(a.Image)
+	a.ComposeFile, a.Service = strings.TrimSpace(a.ComposeFile), strings.TrimSpace(a.Service)
+	if a.ComposeFile == "" {
+		a.Service = ""
+	} else if a.Image != "" || !filepath.IsLocal(a.ComposeFile) || !serviceRe.MatchString(a.Service) {
+		return errors.New("a Compose application needs a file inside the repository and the service that receives visitors")
+	}
 	a.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(a.Domain), "."))
 	if a.Domain != "" && (!domainRe.MatchString(a.Domain) || len(a.Domain) > 253) {
 		return errors.New("domain must look like app.example.com, without https:// or a path")

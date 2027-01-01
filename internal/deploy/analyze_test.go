@@ -46,7 +46,7 @@ func TestAnalyze(t *testing.T) {
 			"Dockerfile", 8765, "mysql", "",
 		},
 	} {
-		p, err := Analyze(repository(t, tc.files), "Dockerfile")
+		p, err := Analyze(repository(t, tc.files), "Dockerfile", "")
 		if err != nil || p.Framework != tc.framework || p.Port != tc.port || p.Database != tc.database || !strings.Contains(p.Generated, tc.contains) {
 			t.Errorf("%s: %+v %v", name, p, err)
 		}
@@ -58,9 +58,27 @@ func TestAnalyzeListsVariables(t *testing.T) {
 		"package.json": `{"scripts":{"start":"node a.js"}}`,
 		".env.example": "API_KEY=\n# comment\nPORT=1\n",
 		"a.js":         "const a = process.env.API_KEY; const b = process.env.LOG_LEVEL || 'info'",
-	}), "Dockerfile")
+	}), "Dockerfile", "")
 	if err != nil || len(p.Env) != 2 || p.Env[0] != (EnvHint{Name: "API_KEY"}) || !p.Env[1].Optional {
 		t.Fatalf("%+v %v", p.Env, err)
+	}
+}
+
+func TestAnalyzeSuggestsComposeFiles(t *testing.T) {
+	p, err := Analyze(repository(t, map[string]string{
+		"compose.yaml":   "services:\n  api:\n    build: ./api\n  db:\n    image: postgres:17\n    environment: {POSTGRES_PASSWORD: '${DB_PASSWORD:?set it}'}\n",
+		"api/Dockerfile": "FROM x\nEXPOSE 8000\n",
+	}), "Dockerfile", "")
+	if err != nil || !p.Supported || p.Compose == nil || !p.Compose.Recommended {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p.Compose.Service != "api" || p.Compose.Port != 8000 || len(p.Compose.Env) != 1 || p.Compose.Env[0].Name != "DB_PASSWORD" {
+		t.Fatalf("%+v", p.Compose)
+	}
+
+	p, err = Analyze(repository(t, map[string]string{"compose.yaml": "services:\n  db:\n    image: postgres:17\n    ports: ['5432:5432']\n", "index.html": "x"}), "Dockerfile", "")
+	if err != nil || p.Compose != nil || p.Framework != "Static site" {
+		t.Fatalf("a development database is not an application: %+v %v", p, err)
 	}
 }
 
@@ -73,7 +91,7 @@ func TestAnalyzeDoesNotFollowLinksOutOfTheRepository(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, ".env.example")); err != nil {
 		t.Skip("symlinks are not available")
 	}
-	p, err := Analyze(dir, "Dockerfile")
+	p, err := Analyze(dir, "Dockerfile", "")
 	if err != nil || len(p.Env) != 0 {
 		t.Fatalf("read through a link: %+v %v", p.Env, err)
 	}

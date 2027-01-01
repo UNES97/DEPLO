@@ -42,9 +42,13 @@ func fakeCommand(name string, args []string) {
 	case name == "git" && args[0] == "clone":
 		dir := args[len(args)-1]
 		os.MkdirAll(dir, 0o700)
-		if os.Getenv("FAKE_REPO") == "node" {
+		switch os.Getenv("FAKE_REPO") {
+		case "node":
 			os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"start":"node server.js","build":"tsc"}}`), 0o600)
-		} else {
+		case "compose":
+			os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600)
+			os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    build: .\n    depends_on: [db]\n  db:\n    image: postgres:17\n"), 0o600)
+		default:
 			os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600)
 		}
 	case name == "git":
@@ -54,7 +58,11 @@ func fakeCommand(name string, args []string) {
 	case args[0] == "port":
 		fmt.Println(os.Getenv("FAKE_ADDR"))
 	case args[0] == "inspect":
-		fmt.Println("true 0")
+		if format := strings.Join(args, " "); strings.Contains(format, "RestartCount") {
+			fmt.Println("true 0")
+		} else if strings.Contains(format, "State.Running") {
+			fmt.Println("true")
+		}
 	case args[0] == "ps":
 		// Every container started and not yet removed.
 		data, _ := os.ReadFile(os.Getenv("FAKE_LOG"))
@@ -63,6 +71,8 @@ func fakeCommand(name string, args []string) {
 			f := strings.Fields(line)
 			if len(f) > 4 && f[1] == "run" {
 				up = append(up, f[4])
+			} else if len(f) > 3 && f[1] == "create" {
+				up = append(up, f[3])
 			} else if len(f) > 2 && f[1] == "rm" {
 				up = slices.DeleteFunc(up, func(n string) bool { return n == f[len(f)-1] })
 			}
@@ -369,6 +379,34 @@ func TestAnotherInstallationIsLeftAlone(t *testing.T) {
 	}
 	if h.ran("docker rm -f deplo-web-999") {
 		t.Fatal("deleting removed a container it did not create")
+	}
+}
+
+func TestComposeReleaseKeepsBackingServices(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_REPO", "compose")
+	h.exec(`UPDATE apps SET compose_file='compose.yaml', compose_service='web'`)
+	first := h.deploy()
+	second := h.deploy()
+	database := fmt.Sprintf("deplo-web-%d-db", first)
+	if h.status(second) != "healthy" || h.live() != fmt.Sprint(second) {
+		t.Fatalf("second release: %s", h.status(second))
+	}
+	members, err := h.e.Members(h.ctx, h.appID)
+	if err != nil || len(members) != 2 || members[0].Container != database || members[1].Container != fmt.Sprintf("deplo-web-%d", second) {
+		t.Fatalf("members %+v %v", members, err)
+	}
+	if !h.ran(fmt.Sprintf("docker rm -f deplo-web-%d", first)) || h.ran("docker rm -f "+database) {
+		t.Fatal("only the old web container should be removed")
+	}
+
+	h.healthy(false)
+	third := h.deploy()
+	if h.status(third) != "failed" || h.live() != fmt.Sprint(second) {
+		t.Fatalf("third release: %s, live %s", h.status(third), h.live())
+	}
+	if !h.ran(fmt.Sprintf("docker rm -f deplo-web-%d", third)) || h.ran("docker rm -f "+database) || h.ran(fmt.Sprintf("docker rm -f deplo-web-%d", second)) {
+		t.Fatal("a failed release should remove only what it added")
 	}
 }
 

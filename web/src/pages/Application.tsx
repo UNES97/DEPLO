@@ -96,7 +96,7 @@ function Detail({ app, deployments, previews, tab, reload }: Data & { tab: strin
       {tab === 'deployments' && <Deployments items={deployments} />}
       {tab === 'logs' &&
         (app.current ? (
-          <Logs key={app.current.id} name={app.slug} path={`/apps/${app.id}/logs`} empty="The application has not written any output." />
+          <RuntimeLogs key={app.current.id} app={app} />
         ) : (
           <Empty icon={ScrollText} title="No runtime logs yet">
             <p>Logs appear after the first successful deployment. Build logs are on each deployment.</p>
@@ -104,6 +104,28 @@ function Detail({ app, deployments, previews, tab, reload }: Data & { tab: strin
         ))}
       {tab === 'environment' && <Environment app={app} />}
       {tab === 'settings' && <AppSettingsForm app={app} reload={reload} />}
+    </>
+  )
+}
+
+/** Output of the running application; a Compose application has one log per service. */
+function RuntimeLogs({ app }: { app: App }) {
+  const [picked, setPicked] = useState('')
+  const service = app.services.includes(picked) ? picked : app.services.includes(app.service) ? app.service : (app.services[0] ?? '')
+  return (
+    <>
+      {app.services.length > 0 && (
+        <div className="toolbar">
+          <div className="segmented" role="group" aria-label="Service">
+            {app.services.map((s) => (
+              <button key={s} aria-pressed={service === s} onClick={() => setPicked(s)}>{s}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      <Logs key={service} name={service ? `${app.slug}-${service}` : app.slug}
+        path={`/apps/${app.id}/logs${service ? `?service=${encodeURIComponent(service)}` : ''}`}
+        empty="The application has not written any output." />
     </>
   )
 }
@@ -146,9 +168,11 @@ function ReleasePath({ app }: { app: App }) {
       </li>
       <li>
         <span className="node"><Container size={18} aria-hidden="true" /></span>
-        <small>Container</small>
-        <strong>Port {app.port}</strong>
-        <span className="muted">{app.memoryMb} MB limit</span>
+        <small>{app.services.length > 0 ? 'Services' : 'Container'}</small>
+        <strong>{app.services.length > 0 ? `${app.services.length} running together` : `Port ${app.port}`}</strong>
+        <span className="muted wrap-anywhere">
+          {app.services.length > 0 ? `${app.service} on port ${app.port}` : `${app.memoryMb} MB limit`}
+        </span>
       </li>
       <li>
         <span className="node"><Globe size={18} aria-hidden="true" /></span>
@@ -299,7 +323,7 @@ function AppSettingsForm({ app, reload }: { app: App; reload: () => void }) {
         </SettingsGroup>
         {!app.image && (
           <SettingsGroup title="Build" help="Which code is built, and how.">
-            <BuildFields value={form} onChange={setForm} />
+            <BuildFields value={form} onChange={setForm} services={app.services} />
           </SettingsGroup>
         )}
         <SettingsGroup title="Runtime" help="How the container runs and when it is considered healthy.">
@@ -308,9 +332,11 @@ function AppSettingsForm({ app, reload }: { app: App; reload: () => void }) {
         </SettingsGroup>
         {app.previewOf === null && (
           <>
-            <SettingsGroup title="Storage" help="Keep uploads, SQLite files and other data between deployments.">
-              <StorageFields value={form} onChange={setForm} />
-            </SettingsGroup>
+            {!form.composeFile && (
+              <SettingsGroup title="Storage" help="Keep uploads, SQLite files and other data between deployments.">
+                <StorageFields value={form} onChange={setForm} />
+              </SettingsGroup>
+            )}
             <SettingsGroup title="Domain" help="Serve the application on your own domain.">
               <DomainFields app={app} value={form} onChange={setForm} />
             </SettingsGroup>

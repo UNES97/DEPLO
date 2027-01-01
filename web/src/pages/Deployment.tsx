@@ -19,7 +19,7 @@ const buildStages = [
   { label: 'Build', icon: Package, starts: 'Building image ' },
 ]
 const releaseStages = [
-  { label: 'Start', icon: Container, starts: 'Starting container ' },
+  { label: 'Start', icon: Container, starts: 'Starting ' },
   { label: 'Health check', icon: HeartPulse, starts: 'Waiting for a response ' },
   { label: 'Live', icon: Globe, starts: 'Deployment is live' },
 ]
@@ -27,7 +27,8 @@ const rollbackStages = [{ label: 'Reuse image', icon: RotateCcw, starts: 'Reusin
 const pullStages = [{ label: 'Pull image', icon: Download, starts: 'Pulling image ' }]
 
 function Stages({ d, lines }: { d: Deployment; lines: string[] }) {
-  const pulled = lines.some((l) => l.startsWith('Pulling image '))
+  // A Compose build also pulls images; only an image application never clones.
+  const pulled = lines.some((l) => l.startsWith('Pulling image ')) && !lines.some((l) => l.startsWith('Cloning '))
   const stages = [...(d.trigger === 'rollback' ? rollbackStages : pulled ? pullStages : buildStages), ...releaseStages]
   let reached = -1
   stages.forEach((s, i) => {
@@ -106,7 +107,7 @@ function Detail({ initial }: { initial: Deployment }) {
             <Square size={13} aria-hidden="true" /> Cancel deployment
           </button>
         )}
-        {d.status === 'healthy' && !d.live && !d.imageRemoved && (
+        {d.status === 'healthy' && !d.live && !d.imageRemoved && !d.compose && (
           <button className="primary" disabled={busy} onClick={rollback}><RotateCcw size={15} aria-hidden="true" /> Roll back to this version</button>
         )}
         {(d.status === 'failed' || d.status === 'cancelled') && (
@@ -121,7 +122,10 @@ function Detail({ initial }: { initial: Deployment }) {
       {d.status === 'failed' && !d.diagnosis && (
         <Alert title={d.error} detail={<>{d.hint} <span className="muted">The previous live version, if any, was left running.</span></>} />
       )}
-      {d.status === 'healthy' && !d.live && d.imageRemoved && (
+      {d.status === 'healthy' && !d.live && d.compose && (
+        <p className="note">Compose releases cannot be rolled back. Revert the commit and deploy again.</p>
+      )}
+      {d.status === 'healthy' && !d.live && d.imageRemoved && !d.compose && (
         <p className="note">Rollback is not available: only the images of the last 5 successful versions are kept.</p>
       )}
 

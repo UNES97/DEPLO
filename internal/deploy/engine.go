@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/UNES97/DEPLO/internal/secret"
@@ -46,7 +45,7 @@ type Engine struct {
 type job struct {
 	id, appID                                            int64
 	trigger, image, slug, repo, branch, dockerfile, name string
-	health, env, appImage                                string
+	health, env, appImage, composeFile, service          string
 	port, memoryMB, healthTimeout                        int
 	volumes                                              []string
 }
@@ -75,29 +74,45 @@ func (e *Engine) Wake() {
 	}
 }
 
-// Recover fails deployments that were interrupted by a restart.
+// Recover fails deployments that were interrupted by a restart, removes what they added and
+// restarts anything they had paused.
 func (e *Engine) Recover(ctx context.Context) error {
 	rows, err := e.DB.Query(ctx, `UPDATE deployments SET status='failed', finished_at=now(),
 		error='DEPLO restarted while this deployment was running', hint='Deploy again.'
-		WHERE status IN ('building','deploying') RETURNING container`)
+		WHERE status IN ('building','deploying') RETURNING app_id, container, COALESCE(stack, '[]')`)
 	if err != nil {
 		return err
 	}
-	var orphans []string
-	for rows.Next() {
-		var container string
-		if err := rows.Scan(&container); err != nil {
-			return err
-		}
-		if container != "" {
-			orphans = append(orphans, container)
-		}
+	type interrupted struct {
+		AppID     int64
+		Container string
+		Stack     []Member
 	}
-	if err := rows.Err(); err != nil {
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[interrupted])
+	if err != nil {
 		return err
 	}
-	for _, c := range orphans {
-		e.remove(c)
+	for _, d := range list {
+		live, err := e.Members(ctx, d.AppID)
+		if err != nil {
+			return err
+		}
+		kept := func(container string) bool {
+			return slices.ContainsFunc(live, func(m Member) bool { return m.Container == container })
+		}
+		if d.Container != "" && !kept(d.Container) {
+			e.remove(d.Container)
+		}
+		for _, m := range d.Stack {
+			if m.Container != d.Container && !kept(m.Container) {
+				e.remove(m.Container)
+			}
+		}
+		if len(d.Stack) > 0 {
+			for _, m := range live {
+				_, _ = Output(ctx, "docker", "start", m.Container)
+			}
+		}
 	}
 	return nil
 }
@@ -130,10 +145,11 @@ func (e *Engine) next(parent context.Context) bool {
 			WHERE id = (SELECT id FROM deployments WHERE status='queued' ORDER BY id LIMIT 1)
 			RETURNING id, app_id, trigger, image, port)
 		SELECT c.id, c.app_id, c.trigger, c.image, a.slug, a.repo_url, a.branch, a.dockerfile, a.name, a.health_path, a.env,
-			CASE WHEN c.port > 0 THEN c.port ELSE a.port END, a.memory_mb, a.health_timeout, a.image, a.volumes
+			CASE WHEN c.port > 0 THEN c.port ELSE a.port END, a.memory_mb, a.health_timeout, a.image, a.volumes,
+			a.compose_file, a.compose_service
 		FROM claimed c JOIN apps a ON a.id=c.app_id`).Scan(
 		&j.id, &j.appID, &j.trigger, &j.image, &j.slug, &j.repo, &j.branch, &j.dockerfile, &j.name, &j.health, &j.env, &j.port,
-		&j.memoryMB, &j.healthTimeout, &j.appImage, &j.volumes)
+		&j.memoryMB, &j.healthTimeout, &j.appImage, &j.volumes, &j.composeFile, &j.service)
 	if err == nil {
 		e.running[j.id] = cancel
 	}
@@ -171,6 +187,7 @@ func (e *Engine) next(parent context.Context) bool {
 		}
 	}
 	e.pruneImages(context.Background(), j.appID)
+	e.pruneStackImages(context.Background(), j.appID)
 	return true
 }
 
@@ -235,10 +252,10 @@ func (e *Engine) Suffix() string {
 	return "-" + e.Instance
 }
 
-// recorded returns the values of a deployments column that belong to an application and still exist in Docker.
+// recorded runs a query for names belonging to an application and keeps those that still exist in Docker.
 // Cleanup only ever removes what this installation wrote down.
-func (e *Engine) recorded(ctx context.Context, appID int64, column string, existing ...string) ([]string, error) {
-	rows, err := e.DB.Query(ctx, `SELECT DISTINCT `+column+` FROM deployments WHERE app_id=$1 AND `+column+`<>''`, appID)
+func (e *Engine) recorded(ctx context.Context, appID int64, query string, existing ...string) ([]string, error) {
+	rows, err := e.DB.Query(ctx, query, appID)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +271,11 @@ func (e *Engine) recorded(ctx context.Context, appID int64, column string, exist
 	return slices.DeleteFunc(names, func(n string) bool { return !slices.Contains(present, n) }), nil
 }
 
+// containers lists every existing container this installation created for an application.
 func (e *Engine) containers(ctx context.Context, appID int64) ([]string, error) {
-	return e.recorded(ctx, appID, "container", "ps", "-a", "--format", "{{.Names}}")
+	return e.recorded(ctx, appID, `SELECT container FROM deployments WHERE app_id=$1
+		UNION SELECT m->>'container' FROM deployments, jsonb_array_elements(stack) m WHERE app_id=$1`,
+		"ps", "-a", "--format", "{{.Names}}")
 }
 
 // Cancel stops a queued or running deployment. It reports false if it already finished.
@@ -272,6 +292,9 @@ func (e *Engine) Cancel(ctx context.Context, id int64) (bool, error) {
 
 func (e *Engine) deploy(ctx context.Context, j job) error {
 	logf := func(line string) { e.line(j.id, line) }
+	if j.composeFile != "" && j.trigger != "rollback" {
+		return e.deployStack(ctx, j, logf)
+	}
 
 	if j.trigger == "rollback" {
 		logf("Reusing image " + j.image)
@@ -293,16 +316,9 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 	}
 	if err := e.start(ctx, j, container, logf); err != nil {
 		// Look at the container before removing it.
-		symptoms := Symptoms{Port: j.port, MemoryMB: j.memoryMB}
 		look, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if table, execErr := Output(look, "docker", "exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6"); execErr == nil {
-			symptoms.Listening = parseListeners(table)
-		}
-		oom, _ := Output(look, "docker", "inspect", "--format", "{{.State.OOMKilled}}", container)
-		symptoms.OOM = oom == "true"
-		state, _ := Output(look, "docker", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", container)
-		symptoms.Running, symptoms.Timeout = state == "true 0", j.healthTimeout
+		symptoms := e.symptoms(look, j, container)
 		logf("--- Last output from the new container ---")
 		_ = Stream(look, nil, logf, "docker", "logs", "--tail", "50", container)
 		e.remove(container)
@@ -313,44 +329,67 @@ func (e *Engine) deploy(ctx context.Context, j job) error {
 		}
 		return err
 	}
+	if err := e.release(ctx, j); err != nil {
+		e.remove(container)
+		return err
+	}
+	e.finishRelease(j, []Member{{Container: container}}, logf)
+	return nil
+}
 
-	// Release: switch traffic first, then remove the older containers.
+// symptoms observes a container whose release failed, for the diagnosis.
+func (e *Engine) symptoms(ctx context.Context, j job, container string) Symptoms {
+	s := Symptoms{Port: j.port, MemoryMB: j.memoryMB, Timeout: j.healthTimeout}
+	if container == "" {
+		return s
+	}
+	if table, err := Output(ctx, "docker", "exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6"); err == nil {
+		s.Listening = parseListeners(table)
+	}
+	oom, _ := Output(ctx, "docker", "inspect", "--format", "{{.State.OOMKilled}}", container)
+	s.OOM = oom == "true"
+	state, _ := Output(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.RestartCount}}", container)
+	s.Running = state == "true 0"
+	return s
+}
+
+// release switches traffic to a deployment.
+func (e *Engine) release(ctx context.Context, j job) error {
 	tx, err := e.DB.Begin(ctx)
 	if err != nil {
-		e.remove(container)
 		return err
 	}
 	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `UPDATE deployments SET status='healthy', finished_at=now() WHERE id=$1`, j.id); err == nil {
-		var tag pgconn.CommandTag
-		tag, err = tx.Exec(ctx, `UPDATE apps SET current_deployment_id=$1, stopped=false WHERE id=$2`, j.id, j.appID)
-		if err == nil && tag.RowsAffected() == 0 {
-			err = errors.New("the application was deleted during the deployment")
-		}
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
-	if err != nil {
-		e.remove(container)
+	if _, err = tx.Exec(ctx, `UPDATE deployments SET status='healthy', finished_at=now() WHERE id=$1`, j.id); err != nil {
 		return err
 	}
+	tag, err := tx.Exec(ctx, `UPDATE apps SET current_deployment_id=$1, stopped=false WHERE id=$2`, j.id, j.appID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("the application was deleted during the deployment")
+	}
+	return tx.Commit(ctx)
+}
+
+// finishRelease removes the containers of earlier releases, after traffic has moved.
+func (e *Engine) finishRelease(j job, keep []Member, logf func(string)) {
 	logf("Deployment is live")
 	old, err := e.containers(context.Background(), j.appID)
 	if err != nil {
 		log.Printf("listing old containers: %v", err)
 	}
 	for _, name := range old {
-		if name != container {
+		if !slices.ContainsFunc(keep, func(m Member) bool { return m.Container == name }) {
 			e.remove(name)
 		}
 	}
 	e.Activity(j.appID, j.name, fmt.Sprintf("Deployment #%d is live", j.id))
 	e.notifyDeployment(j, true, "")
-	return nil
 }
 
-// Control restarts, stops or starts the live container of an application.
+// Control restarts, stops or starts the live containers of an application.
 func (e *Engine) Control(ctx context.Context, appID int64, action string) error {
 	var container, name string
 	err := e.DB.QueryRow(ctx, `SELECT d.container, a.name FROM apps a JOIN deployments d ON d.id=a.current_deployment_id WHERE a.id=$1`, appID).
@@ -369,8 +408,19 @@ func (e *Engine) Control(ctx context.Context, appID int64, action string) error 
 	default:
 		return errors.New("unknown action")
 	}
-	if _, err := Output(ctx, "docker", action, container); err != nil {
-		return fmt.Errorf("docker could not %s the container: %w", action, err)
+	containers := []string{container}
+	members, err := e.Members(ctx, appID)
+	if err != nil {
+		return err
+	}
+	if len(members) > 0 {
+		containers = nil
+		for _, m := range members {
+			containers = append(containers, m.Container)
+		}
+	}
+	if _, err := Output(ctx, "docker", append([]string{action}, containers...)...); err != nil {
+		return fmt.Errorf("docker could not %s the application: %w", action, err)
 	}
 	e.exec(`UPDATE apps SET stopped=$2 WHERE id=$1`, appID, action == "stop")
 	e.Activity(appID, name, "Application "+past)
@@ -440,6 +490,21 @@ func (e *Engine) publicEnv(sealed, root string) error {
 	return dir.WriteFile(".env.production.local", []byte(lines.String()), 0o600)
 }
 
+// fetch clones the application's repository and records which commit is being built.
+func (e *Engine) fetch(ctx context.Context, j job, dir string, logf func(string)) error {
+	logf("Cloning " + j.repo)
+	if err := e.Clone(ctx, j.repo, j.branch, dir, logf); err != nil {
+		return err
+	}
+	info, err := Output(ctx, "git", "-C", dir, "log", "-1", "--format=%H%n%s")
+	if err != nil {
+		return err
+	}
+	sha, message, _ := strings.Cut(info, "\n")
+	e.exec(`UPDATE deployments SET commit_sha=$2, commit_message=$3 WHERE id=$1`, j.id, sha, message)
+	return nil
+}
+
 func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, error) {
 	if j.appImage != "" {
 		return e.pull(ctx, j, logf)
@@ -450,17 +515,9 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 	}
 	defer os.RemoveAll(dir)
 	src := filepath.Join(dir, "src")
-
-	logf("Cloning " + j.repo)
-	if err := e.Clone(ctx, j.repo, j.branch, src, logf); err != nil {
+	if err := e.fetch(ctx, j, src, logf); err != nil {
 		return "", err
 	}
-	info, err := Output(ctx, "git", "-C", src, "log", "-1", "--format=%H%n%s")
-	if err != nil {
-		return "", err
-	}
-	sha, message, _ := strings.Cut(info, "\n")
-	e.exec(`UPDATE deployments SET commit_sha=$2, commit_message=$3 WHERE id=$1`, j.id, sha, message)
 
 	root, err := filepath.EvalSymlinks(src)
 	if err != nil {
@@ -469,7 +526,7 @@ func (e *Engine) build(ctx context.Context, j job, logf func(string)) (string, e
 	file, err := filepath.EvalSymlinks(filepath.Join(root, j.dockerfile))
 	rel, relErr := filepath.Rel(root, file)
 	if err != nil || relErr != nil || !filepath.IsLocal(rel) {
-		plan, err := Analyze(root, j.dockerfile)
+		plan, err := Analyze(root, j.dockerfile, "")
 		if err != nil {
 			return "", err
 		}
@@ -547,7 +604,11 @@ func (e *Engine) start(ctx context.Context, j job, container string, logf func(s
 	if _, err := Output(ctx, "docker", append(args, j.image)...); err != nil {
 		return failure{err: fmt.Errorf("could not start the container: %w", err), hint: "Check that the image defines a start command."}
 	}
+	return e.waitHealthy(ctx, j, container, logf)
+}
 
+// waitHealthy returns once the container answers on its port.
+func (e *Engine) waitHealthy(ctx context.Context, j job, container string, logf func(string)) error {
 	addr, err := e.Upstream(ctx, container, j.port)
 	if err != nil {
 		return failure{err: errors.New("the container stopped immediately"), hint: "Read the container output below for the cause."}
@@ -627,13 +688,16 @@ func (e *Engine) RemoveApp(ctx context.Context, appID int64, slug string) error 
 			return err
 		}
 	}
-	images, err := e.recorded(ctx, appID, "image", "images", "--format", "{{.Repository}}:{{.Tag}}")
+	images, err := e.recorded(ctx, appID, `SELECT image FROM deployments WHERE app_id=$1
+		UNION SELECT m->>'image' FROM deployments, jsonb_array_elements(stack) m WHERE app_id=$1 AND (m->>'built')::boolean`,
+		"images", "--format", "{{.Repository}}:{{.Tag}}")
 	if err != nil {
 		return err
 	}
 	for _, image := range images {
 		_, _ = Output(ctx, "docker", "rmi", image)
 	}
+	_, _ = Output(ctx, "docker", "network", "rm", e.appNetwork(appID))
 	filter := "label=deplo.app=" + strconv.FormatInt(appID, 10)
 	volumes, err := Output(ctx, "docker", "volume", "ls", "--filter", filter, "--format", "{{.Name}}")
 	if err != nil {

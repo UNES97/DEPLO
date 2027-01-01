@@ -12,6 +12,7 @@ export type Deployment = {
   hint: string
   live: boolean
   imageRemoved: boolean
+  compose: boolean
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
@@ -29,6 +30,16 @@ export type Plan = {
   env: { name: string; example: string; optional: boolean }[]
   notes: string[]
   supported: boolean
+  compose: ComposePlan | null
+}
+
+export type ComposePlan = {
+  file: string
+  service: string
+  port: number
+  services: { name: string; image: string; built: boolean; port: number }[]
+  env: Plan['env']
+  recommended: boolean
 }
 
 export type AppSettings = {
@@ -46,6 +57,8 @@ export type AppSettings = {
   autoDeploy: boolean
   previews: boolean
   previewEnv: boolean
+  composeFile: string
+  service: string
 }
 
 export type App = AppSettings & {
@@ -58,6 +71,7 @@ export type App = AppSettings & {
   current: Deployment | null
   latest: Deployment | null
   history: { id: number; status: Status }[]
+  services: string[]
 }
 
 export type Event = { id: number; appId: number | null; appName: string; message: string; at: string }

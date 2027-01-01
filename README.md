@@ -11,6 +11,7 @@ Self-hosted deployments from a Git repository or a Docker image.
 - Builds from your Dockerfile, or without one for Node.js, Next.js, Nuxt, Vite and other front ends, Python (FastAPI, Flask,
   Django, Streamlit), Go and static sites
 - Ready-made Docker images and one-click services
+- Docker Compose projects: every service on a private network, with one of them receiving visitors
 - Deploy on push and pull request previews, through a GitHub webhook
 - Live build logs, cancellation, rollback, restart, stop and start
 - A new version receives traffic only after it passes a health check
@@ -22,7 +23,24 @@ Self-hosted deployments from a Git repository or a Docker image.
 - Notifications by Slack, Discord, Telegram or email
 - Memory limits, encrypted environment variables, runtime logs and an activity history
 
-Not built yet: Docker Compose projects, a web terminal, scheduled tasks, multiple servers, teams and a public API.
+Not built yet: a web terminal, scheduled tasks, multiple servers, teams and a public API.
+
+## Docker Compose
+
+DEPLO finds `compose.yaml` or `docker-compose.yml` at the root of a repository; for a file in a subfolder, enter its path
+under Advanced settings. It never runs `docker compose` on your file. It reads the file and creates the containers itself,
+so a repository cannot take control of the server.
+
+- Supported: `image`, `build` (context, Dockerfile, target, args), `command`, `entrypoint`, `environment`, `env_file`,
+  `volumes`, `ports` and `expose`, `depends_on`, `healthcheck`, `user`, `working_dir`, and secrets or configs from files
+- Refused: privileged mode, added capabilities, devices, host networking or namespaces, mounts of server folders,
+  `extends`, `include` and build contexts outside the repository
+- Ignored: published host ports, custom networks, restart policies, resource limits and optional profiles
+- Variables for `${NAME}` come from the repository's `.env` file and from Environment in DEPLO. Saved variables also reach
+  the web service and every service built from the repository
+- Services that only use an image, such as databases, keep running between releases until their definition changes
+- Files and folders mounted from the repository are copied into the container before it starts
+- Compose releases cannot be rolled back, and their volumes are not part of database backups
 
 ## Run it
 

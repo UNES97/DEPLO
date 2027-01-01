@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { Database, ScanSearch, Stethoscope, TriangleAlert, Wrench } from 'lucide-react'
+import { Container, Database, Globe, Layers, Package, ScanSearch, Stethoscope, TriangleAlert, Wrench } from 'lucide-react'
 import { api, type Deployment, type Plan } from '../api'
 import { NotifyContext, Toggle, useAction } from '../ui'
 
@@ -59,10 +59,11 @@ export function useInspection(repoUrl: string, branch: string, onPlan: (plan: Pl
   return { plan, reading, error }
 }
 
-export function PlanSummary({ plan, reading, error, database, onDatabase }: {
+export function PlanSummary({ plan, reading, error, compose, database, onDatabase }: {
   plan?: Plan
   reading: boolean
   error: string
+  compose: boolean
   database: boolean
   onDatabase: (v: boolean) => void
 }) {
@@ -81,6 +82,21 @@ export function PlanSummary({ plan, reading, error, database, onDatabase }: {
       </div>
     )
   if (!plan) return null
+  if (compose && plan.compose) {
+    const { file, services, env } = plan.compose
+    return (
+      <div className="callout tone-ok" role="status">
+        <ScanSearch size={17} aria-hidden="true" />
+        <div className="grow">
+          <strong>Found {file}</strong>
+          <p>
+            {services.length} {services.length === 1 ? 'service runs' : 'services run'} together on a private network.{' '}
+            {env.length > 0 ? `It needs ${env.length} ${env.length === 1 ? 'variable' : 'variables'}, listed below.` : 'No variables are required.'}
+          </p>
+        </div>
+      </div>
+    )
+  }
   const required = plan.env.filter((e) => !e.optional)
   return (
     <div className="callout tone-ok" role="status">
@@ -101,6 +117,52 @@ export function PlanSummary({ plan, reading, error, database, onDatabase }: {
           />
         )}
       </div>
+    </div>
+  )
+}
+
+/** Chooses between the Compose file and a single container, and which service visitors reach. */
+export function ComposeChoice({ plan, service, compose, onCompose, onService }: {
+  plan: Plan
+  service: string
+  compose: boolean
+  onCompose: (v: boolean) => void
+  onService: (name: string, port: number) => void
+}) {
+  const found = plan.compose
+  if (!found) return null
+  return (
+    <div className="compose-choice">
+      {plan.framework && (
+        <div className="segmented" role="group" aria-label="How to run it">
+          <button type="button" aria-pressed={compose} onClick={() => onCompose(true)}>
+            <Layers size={14} aria-hidden="true" /> Compose <span>{found.services.length}</span>
+          </button>
+          <button type="button" aria-pressed={!compose} onClick={() => onCompose(false)}>
+            <Container size={14} aria-hidden="true" /> {plan.framework} only
+          </button>
+        </div>
+      )}
+      {compose && (
+        <fieldset>
+          <legend>Which service should visitors reach?</legend>
+          <ul className="service-list">
+            {found.services.map((s) => (
+              <li key={s.name}>
+                <button type="button" aria-pressed={service === s.name} onClick={() => onService(s.name, s.port)}>
+                  {s.built ? <Package size={16} aria-hidden="true" /> : <Database size={16} aria-hidden="true" />}
+                  <span className="grow">
+                    <strong>{s.name}</strong>
+                    <small>{s.built ? 'Built from your code' : s.image}</small>
+                  </span>
+                  {s.port > 0 && <code>{s.port}</code>}
+                  {service === s.name && <span className="tag"><Globe size={11} aria-hidden="true" /> Public</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      )}
     </div>
   )
 }

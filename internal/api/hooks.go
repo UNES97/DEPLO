@@ -165,9 +165,9 @@ func (s *Server) preview(ctx context.Context, app appView, p hookPayload) (strin
 		}
 		if !found {
 			err := s.DB.QueryRow(ctx, `INSERT INTO apps (name, slug, repo_url, branch, dockerfile, port, health_path, memory_mb,
-				health_timeout, env, preview_of, preview_pr)
+				health_timeout, env, preview_of, preview_pr, compose_file, compose_service)
 				SELECT $2, $3, repo_url, $4, dockerfile, port, health_path, memory_mb, health_timeout,
-					CASE WHEN preview_env THEN env ELSE '' END, id, $5 FROM apps WHERE id=$1 RETURNING id`,
+					CASE WHEN preview_env THEN env ELSE '' END, id, $5, compose_file, compose_service FROM apps WHERE id=$1 RETURNING id`,
 				app.ID, name, deploy.Slug(fmt.Sprintf("%s-pr-%d", slug, p.Number)), candidate.Branch, p.Number).Scan(&existing)
 			if err != nil {
 				return "", s.saveError(err)

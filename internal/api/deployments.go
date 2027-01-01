@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,7 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) error {
 	var name string
 	err = s.DB.QueryRow(r.Context(), `WITH created AS (
 			INSERT INTO deployments (app_id, trigger, image, port, commit_sha, commit_message)
-			SELECT app_id, 'rollback', image, port, commit_sha, commit_message FROM deployments WHERE id=$1 AND status='healthy' AND NOT image_removed
+			SELECT app_id, 'rollback', image, port, commit_sha, commit_message FROM deployments WHERE id=$1 AND status='healthy' AND NOT image_removed AND stack IS NULL
 			RETURNING id, app_id)
 		SELECT c.id, c.app_id, a.name FROM created c JOIN apps a ON a.id=c.app_id`, source).Scan(&id, &appID, &name)
 	if uniqueViolation(err, "deployments_one_queued") {
@@ -161,7 +162,7 @@ func (s *Server) buildLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-// runtimeLogs follows the output of the live container.
+// runtimeLogs follows the output of the live container, or of one service of a Compose application.
 func (s *Server) runtimeLogs(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {
@@ -171,6 +172,17 @@ func (s *Server) runtimeLogs(w http.ResponseWriter, r *http.Request) error {
 	err = s.DB.QueryRow(r.Context(), `SELECT d.container FROM apps a JOIN deployments d ON d.id=a.current_deployment_id WHERE a.id=$1`, id).Scan(&container)
 	if err != nil {
 		return conflict("This application has no live deployment yet.")
+	}
+	if service := r.URL.Query().Get("service"); service != "" {
+		members, err := s.Engine.Members(r.Context(), id)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(members, func(m deploy.Member) bool { return m.Name == service })
+		if i < 0 {
+			return notFound
+		}
+		container = members[i].Container
 	}
 	send := sse(w)
 	ctx, cancel := context.WithCancel(r.Context())

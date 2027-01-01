@@ -4,7 +4,7 @@ import type { AppSettings } from '../api'
 
 export const defaults: AppSettings = {
   name: '', repoUrl: '', branch: '', dockerfile: 'Dockerfile', port: 3000, healthPath: '/', memoryMb: 512, healthTimeout: 60,
-  image: '', volumes: [], domain: '', autoDeploy: false, previews: false, previewEnv: false,
+  image: '', volumes: [], domain: '', autoDeploy: false, previews: false, previewEnv: false, composeFile: '', service: '',
 }
 
 export const settingsOf = (app: AppSettings): AppSettings =>
@@ -60,7 +60,7 @@ export function PortField({ value, onChange }: FieldsProps) {
 
 type FieldGroup = FieldsProps
 
-export function BuildFields({ value, onChange }: FieldGroup) {
+export function BuildFields({ value, onChange, services = [] }: FieldGroup & { services?: string[] }) {
   const set = (patch: Partial<AppSettings>) => onChange({ ...value, ...patch })
   return (
     <>
@@ -70,11 +70,27 @@ export function BuildFields({ value, onChange }: FieldGroup) {
           onChange={(e) => set({ branch: e.target.value })} />
       </label>
       <label className="field">
-        Dockerfile path
-        <input name="dockerfile" autoComplete="off" spellCheck={false} value={value.dockerfile}
-          onChange={(e) => set({ dockerfile: e.target.value })} />
-        <small>If the file does not exist, DEPLO detects Node.js, Python, Go or static sites and builds them for you.</small>
+        Compose file
+        <input name="composeFile" autoComplete="off" spellCheck={false} placeholder="None, run one container" value={value.composeFile}
+          onChange={(e) => set({ composeFile: e.target.value })} />
+        <small>Set this to run every service of a Docker Compose file.</small>
       </label>
+      {value.composeFile ? (
+        <label className="field">
+          Web service
+          <input name="service" required list="compose-services" autoComplete="off" spellCheck={false} value={value.service}
+            onChange={(e) => set({ service: e.target.value })} />
+          <datalist id="compose-services">{services.map((s) => <option key={s} value={s} />)}</datalist>
+          <small>The service that receives visitors.</small>
+        </label>
+      ) : (
+        <label className="field">
+          Dockerfile path
+          <input name="dockerfile" autoComplete="off" spellCheck={false} value={value.dockerfile}
+            onChange={(e) => set({ dockerfile: e.target.value })} />
+          <small>If the file does not exist, DEPLO detects Node.js, Python, Go or static sites and builds them for you.</small>
+        </label>
+      )}
     </>
   )
 }
@@ -106,12 +122,12 @@ export function RuntimeFields({ value, onChange }: FieldGroup) {
   )
 }
 
-export function AdvancedFields({ value, onChange, git = true }: FieldsProps & { git?: boolean }) {
+export function AdvancedFields({ value, onChange, git = true, services }: FieldsProps & { git?: boolean; services?: string[] }) {
   return (
     <details className="advanced">
       <summary><ChevronRight size={15} aria-hidden="true" /> Advanced settings</summary>
       <div className="field-grid">
-        {git && <BuildFields value={value} onChange={onChange} />}
+        {git && <BuildFields value={value} onChange={onChange} services={services} />}
         <RuntimeFields value={value} onChange={onChange} />
       </div>
     </details>
