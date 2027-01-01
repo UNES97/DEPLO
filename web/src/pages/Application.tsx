@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate, useParams } from 'react-router'
 import {
-  ChevronRight, Container, ExternalLink, Eye, GitBranch, Globe, History, KeyRound, LayoutDashboard, Play, Power, RotateCw, ScrollText,
+  ArrowRight, ChevronRight, Container, ExternalLink, Eye, GitBranch, Globe, History, KeyRound, LayoutDashboard, Play, Power, RotateCw, ScrollText,
   Settings, Square, Trash2,
 } from 'lucide-react'
 import { api, type App, type Deployment } from '../api'
@@ -10,6 +10,7 @@ import { DomainFields, Previews, PushFields } from '../components/delivery'
 import { BuildFields, EnvEditor, PortField, RuntimeFields, SaveBar, settingsOf, StorageFields, toEnv, toRows } from '../components/forms'
 import { repoName, RepoIcon, sourceName } from '../components/icons'
 import { Logs } from '../components/logs'
+import { ContainerUsage, useResources } from '../components/resources'
 import { Alert, CopyButton, Empty, isActive, Loaded, PageHeader, StatusBadge, Time, useAction, useData, useDeploy, useTitle } from '../ui'
 
 type Data = { app: App; deployments: Deployment[]; previews: App[] }
@@ -192,6 +193,18 @@ function ReleasePath({ app }: { app: App }) {
 
 function Summary({ app, deployments, previews }: Data) {
   const { current, latest } = app
+  const containers = useResources()?.containers.filter((c) => c.appId === app.id) ?? []
+  const facts: [string, ReactNode][] = [
+    ['Source', sourceName(app)],
+    ...(app.image ? [] : [['Branch', app.branch || 'Repository default'] as [string, ReactNode]]),
+    ['Build', app.image ? 'Ready-made image' : app.composeFile || app.dockerfile],
+    ['Port', app.port],
+    ['Health check', `${app.healthPath} within ${app.healthTimeout}s`],
+    ['Memory limit', `${app.memoryMb} MB${app.composeFile ? ' per service' : ''}`],
+    ...(app.composeFile ? [] : [['Storage', app.volumes.join(', ') || 'None'] as [string, ReactNode]]),
+    ['Domain', app.domain || 'Not set'],
+    ['Deploy on push', app.autoDeploy ? 'On' : 'Off'],
+  ]
   return (
     <>
       {latest?.status === 'failed' && (
@@ -216,10 +229,41 @@ function Summary({ app, deployments, previews }: Data) {
           : <>Deploy on push is off. <Link to={`/apps/${app.id}/settings`}>Turn it on in Settings.</Link></>}
       </p>
       <Previews items={previews} />
-      <section aria-labelledby="recent-title">
-        <div className="section-head"><h2 id="recent-title">Recent deployments</h2></div>
-        <DeploymentList items={deployments.slice(0, 5)} />
-      </section>
+      <div className="dashboard">
+        <div>
+          <section aria-labelledby="recent-title">
+            <div className="section-head">
+              <h2 id="recent-title">Recent deployments</h2>
+              <Link to={`/apps/${app.id}/deployments`}>View all <ArrowRight size={14} aria-hidden="true" /></Link>
+            </div>
+            <DeploymentList items={deployments.slice(0, 8)} />
+          </section>
+        </div>
+        <aside aria-label="Application details">
+          <section className="panel">
+            <h2>Resource usage</h2>
+            {containers.length ? (
+              <ContainerUsage containers={containers} name={(c) => c.service || c.owner} />
+            ) : (
+              <p className="muted">Shown while the application runs.</p>
+            )}
+          </section>
+          <section className="panel">
+            <div className="section-head">
+              <h2>Configuration</h2>
+              <Link to={`/apps/${app.id}/settings`}>Edit <ArrowRight size={14} aria-hidden="true" /></Link>
+            </div>
+            <dl className="facts">
+              {facts.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </aside>
+      </div>
     </>
   )
 }

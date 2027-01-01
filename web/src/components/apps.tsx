@@ -4,10 +4,10 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { App, Deployment, Event } from '../api'
-import { deploymentLabel, duration, Empty, isActive, StatusBadge, statusLabel, Time, toneOf, useData, useDeploy } from '../ui'
+import { deploymentLabel, duration, Empty, isActive, StatusBadge, statusLabel, Time, toneOf, useDeploy } from '../ui'
 import { GitHubIcon, RepoIcon, sourceName } from './icons'
 import { AppMenu } from './menu'
-import { Memory, type Usage } from './usage'
+import { Memory, useResources } from './resources'
 
 export function Commit({ d }: { d: Deployment }) {
   if (!d.commitSha)
@@ -48,7 +48,7 @@ const slots = 12
 
 export function AppList({ apps }: { apps: App[] }) {
   const { busy, deploy } = useDeploy()
-  const usage = useData<Usage[]>('/resources', 10000).data
+  const resources = useResources()
   return (
     <div className="app-list">
       <div className="app-head" aria-hidden="true">
@@ -82,7 +82,7 @@ export function AppList({ apps }: { apps: App[] }) {
               )}
             </div>
             <span className="app-memory">
-              <Memory usage={usage?.find((u) => new RegExp(`^deplo-${a.slug}-\\d+$`).test(u.name))} />
+              <Memory containers={resources?.containers.filter((c) => c.appId === a.id) ?? []} />
             </span>
             <span className="app-history"><HistoryBars items={a.history} /></span>
             <span className="app-status">

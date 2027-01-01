@@ -136,7 +136,7 @@ input:hover { border-color: var(--muted); }
 
 /* Shell and dock */
 html { scroll-padding-bottom: 120px; }
-.shell > main { width: 100%; max-width: 1120px; margin: 0 auto; padding: 36px 28px 140px; }
+.shell > main { width: 100%; max-width: 1760px; margin: 0 auto; padding: 28px clamp(16px, 2.5vw, 44px) 120px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; letter-spacing: 0.1em; color: var(--ink-text); }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 8px; top: 8px; z-index: 5; padding: 8px 12px; border-radius: 7px; background: var(--surface); }
@@ -235,8 +235,9 @@ h1 .badge { padding: 3px 9px; border-radius: 6px; background: color-mix(in srgb,
 .app-name > *, .app-live > *, .deploy-main > * { max-width: 100%; }
 .address { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
 
-/* App list */
-.app-list { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+/* App list. It adapts to the room it is given, which may be a column of a dashboard. */
+.app-list { container: apps / inline-size; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.app-list:has(.menu ul) { position: relative; z-index: 2; }
 .app-list .rows { border: 0; background: none; }
 .app-head, .app-rows > li { display: grid; grid-template-columns: 36px minmax(120px, 1fr) minmax(170px, 1.6fr) 118px 100px 118px 122px; align-items: center; gap: 14px; }
 .app-head { padding: 9px 16px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 700; }
@@ -452,6 +453,35 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .service-list small, .service-list code { color: var(--muted); font-weight: 500; }
 .service-list button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
+/* Dashboard */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.stats li { display: grid; align-content: start; gap: 2px; position: relative; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.stats li:has(a:hover) { border-color: var(--accent); }
+.stat-label { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.stat-label a { color: inherit; text-decoration: none; }
+.stats strong { font-size: 24px; line-height: 1.35; font-variant-numeric: tabular-nums lining-nums; }
+.stats meter { margin-top: 6px; }
+.dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 0 20px; align-items: start; margin-top: 22px; }
+.dashboard > * > section { margin: 0 0 20px; }
+.dashboard aside .panel { padding: 16px 18px; }
+.dashboard aside .panel > h2 { margin-bottom: 12px; }
+.container-usage, .mini-list { margin: 0; padding: 0; list-style: none; }
+.container-usage li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 68px; align-items: center; gap: 2px 9px; padding: 7px 0; font-size: 13px; }
+.container-usage li > span:last-of-type { text-align: right; }
+.container-usage a { color: var(--text); font-weight: 700; }
+.container-usage meter { grid-column: 2 / -1; }
+.mini-list li { display: flex; align-items: center; gap: 9px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.mini-list li:first-child { border-top: 0; }
+.mini-list li.stacked { display: grid; gap: 0; overflow-wrap: anywhere; }
+.mini-list a { color: var(--text); font-weight: 700; }
+.facts { margin: 0; }
+.facts > div { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.facts > div:first-child { border-top: 0; }
+.facts dt { flex: none; color: var(--muted); }
+.facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; text-align: right; font-weight: 600; }
+.card-columns { columns: 2 480px; column-gap: 16px; }
+.card-columns > * { break-inside: avoid; margin: 0 0 16px; }
+
 /* Onboarding */
 .onboarding { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .onboarding li { display: grid; justify-items: start; align-content: start; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
@@ -488,11 +518,29 @@ dialog p { margin-bottom: 16px; }
 .auth-form h1 { margin-bottom: 4px; }
 .auth-form p { margin-bottom: 24px; }
 
+@container apps (max-width: 899px) {
+  .app-head, .app-rows > li { grid-template-columns: 36px minmax(120px, 1fr) minmax(160px, 1.5fr) 118px 122px; }
+  .app-memory, .app-history { display: none; }
+}
+
+@container apps (max-width: 639px) {
+  .app-head { display: none; }
+  .app-rows > li { grid-template-columns: 36px minmax(0, 1fr) 120px 122px; }
+  .app-live { display: none; }
+}
+
+@container apps (max-width: 459px) {
+  .app-rows > li { grid-template-columns: 36px minmax(0, 1fr) auto auto; gap: 10px; }
+  .app-actions > .small { display: none; }
+}
+
+@media (max-width: 1150px) {
+  .dashboard { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 1080px) {
   .dock-search span, .dock-search kbd { display: none; }
   .dock .dock-search { min-width: 40px; padding: 0 10px; }
-  .app-head, .app-rows > li { grid-template-columns: 36px minmax(120px, 1fr) minmax(160px, 1.5fr) 118px 122px; }
-  .app-memory, .app-history { display: none; }
 }
 
 @media (max-width: 960px) {
@@ -500,9 +548,6 @@ dialog p { margin-bottom: 16px; }
   .dock-search span, .dock-search kbd { display: none; }
   .dock .dock-item > a { padding: 0 9px; }
   .dock .dock-item > a:not(.active) > span { display: none; }
-  .app-head { display: none; }
-  .app-rows > li { grid-template-columns: 36px minmax(0, 1fr) 120px 122px; }
-  .app-live { display: none; }
   .settings-group { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .summary { position: static; }
@@ -533,8 +578,8 @@ dialog p { margin-bottom: 16px; }
   .deploy-rows > li { flex-wrap: wrap; gap: 8px; }
   .deploy-main { flex-basis: 100%; order: 2; }
   .deploy-when { margin-left: auto; }
-  .app-rows > li { grid-template-columns: 36px minmax(0, 1fr) auto auto; gap: 10px; }
-  .app-actions > .small { display: none; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats li:last-child:nth-child(odd) { grid-column: span 2; }
   .save-bar { bottom: 90px; }
   .terminal-search { width: 100%; order: 5; }
 }

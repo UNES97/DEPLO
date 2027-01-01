@@ -51,42 +51,112 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	var week struct {
+		Total  int `json:"total"`
+		Failed int `json:"failed"`
+	}
+	if err := s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status='failed') FROM deployments
+		WHERE created_at > now() - interval '7 days'`).Scan(&week.Total, &week.Failed); err != nil {
+		return err
+	}
 	dockerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	// An empty version tells the interface that Docker is unreachable.
 	version, _ := deploy.Output(dockerCtx, "docker", "version", "--format", "{{.Server.Version}}")
-	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "docker": version, "appUrl": s.AppURL})
+	return reply(w, 200, map[string]any{"apps": apps, "deployments": recent, "activity": events, "week": week, "docker": version, "appUrl": s.AppURL})
 }
 
 type usage struct {
 	Name   string `json:"name"`
 	CPU    string `json:"cpu"`
 	Memory string `json:"memory"`
+	// AppID or DatabaseID says what the container belongs to, and Service which part of a Compose application it is.
+	AppID      int64  `json:"appId"`
+	DatabaseID int64  `json:"databaseId"`
+	Owner      string `json:"owner"`
+	Service    string `json:"service"`
+}
+
+// ownContainers describes the containers this installation expects to be running, keyed by name.
+func (s *Server) ownContainers(ctx context.Context) (map[string]usage, error) {
+	rows, err := s.DB.Query(ctx, `SELECT a.id, 0, a.name, COALESCE(m->>'name', ''), COALESCE(m->>'container', d.container)
+		FROM apps a JOIN deployments d ON d.id=a.current_deployment_id LEFT JOIN jsonb_array_elements(d.stack) m ON true
+		UNION ALL SELECT 0, id, name, '', slug FROM databases`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	own := map[string]usage{}
+	for rows.Next() {
+		var u usage
+		if err := rows.Scan(&u.AppID, &u.DatabaseID, &u.Owner, &u.Service, &u.Name); err != nil {
+			return nil, err
+		}
+		if u.DatabaseID != 0 {
+			u.Name = deploy.Database{Slug: u.Name}.Container()
+		}
+		own[u.Name] = u
+	}
+	return own, rows.Err()
 }
 
 // resources is separate from overview because docker stats takes a couple of seconds.
 func (s *Server) resources(w http.ResponseWriter, r *http.Request) error {
-	up, err := running(r.Context())
+	s.measured.Lock()
+	defer s.measured.Unlock()
+	if time.Since(s.measured.at) > 5*time.Second {
+		value, err := s.measure(r.Context())
+		if err != nil {
+			return err
+		}
+		s.measured.value, s.measured.at = value, time.Now()
+	}
+	return reply(w, 200, s.measured.value)
+}
+
+func (s *Server) measure(ctx context.Context) (map[string]any, error) {
+	own, err := s.ownContainers(ctx)
 	if err != nil {
-		return apiError{http.StatusBadGateway, "Docker is unreachable."}
+		return nil, err
+	}
+	unreachable := apiError{http.StatusBadGateway, "Docker is unreachable."}
+	host, err := deploy.Output(ctx, "docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}")
+	if err != nil {
+		return nil, unreachable
+	}
+	var cpus int
+	var memory int64
+	if _, err := fmt.Sscan(host, &cpus, &memory); err != nil {
+		return nil, err
+	}
+	names, err := deploy.Output(ctx, "docker", "ps", "--format", "{{.Names}}")
+	if err != nil {
+		return nil, unreachable
+	}
+	args := []string{"stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"}
+	found := 0
+	for _, name := range strings.Fields(names) {
+		if _, ok := own[name]; ok {
+			args = append(args, name)
+			found++
+		}
 	}
 	list := []usage{}
-	if len(up) > 0 {
-		args := []string{"stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"}
-		for name := range up {
-			args = append(args, name)
-		}
-		out, err := deploy.Output(r.Context(), "docker", args...)
+	// Without names, docker stats would report every container on the host.
+	if found > 0 {
+		out, err := deploy.Output(ctx, "docker", args...)
 		if err != nil {
-			return apiError{http.StatusBadGateway, "Docker could not report resource usage."}
+			return nil, apiError{http.StatusBadGateway, "Docker could not report resource usage."}
 		}
 		for _, line := range strings.Split(out, "\n") {
 			if f := strings.Split(line, "\t"); len(f) == 3 {
-				list = append(list, usage{f[0], f[1], f[2]})
+				u := own[f[0]]
+				u.CPU, u.Memory = f[1], f[2]
+				list = append(list, u)
 			}
 		}
 	}
-	return reply(w, 200, list)
+	return map[string]any{"cpus": cpus, "memory": memory, "containers": list}, nil
 }
 
 func githubGet(ctx context.Context, token, path string, v any) error {

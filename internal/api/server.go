@@ -37,6 +37,12 @@ type Server struct {
 	HTTPS bool
 
 	login sync.Mutex
+	// measured keeps the last docker stats, so that open pages share one measurement.
+	measured struct {
+		sync.Mutex
+		at    time.Time
+		value map[string]any
+	}
 }
 
 type handler func(http.ResponseWriter, *http.Request) error

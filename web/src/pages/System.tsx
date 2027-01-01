@@ -23,7 +23,7 @@ export function Activity() {
   const active = activityFilters[filter] ?? activityFilters.all
   useTitle('Activity')
   return (
-    <div className="narrow centered">
+    <>
       <PageHeader title="Activity" meta="The latest 200 events on this server.">
         <div className="segmented" role="group" aria-label="Filter">
           {Object.entries(activityFilters).map(([key, f]) => (
@@ -34,7 +34,7 @@ export function Activity() {
         </div>
       </PageHeader>
       <Loaded state={state}>{(events) => <ActivityFeed events={events.filter(active.test)} />}</Loaded>
-    </div>
+    </>
   )
 }
 
@@ -66,8 +66,9 @@ export function Settings() {
     }, 'GitHub disconnected.')
 
   return (
-    <div className="narrow">
+    <>
       <PageHeader title="Settings" />
+      <div className="card-columns">
       <section className="panel">
         <Loaded state={state}>
           {({ login }) => (
@@ -141,6 +142,7 @@ export function Settings() {
           <LogOut size={15} aria-hidden="true" /> Sign out
         </button>
       </section>
-    </div>
+      </div>
+    </>
   )
 }

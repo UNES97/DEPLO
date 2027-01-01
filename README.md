@@ -22,6 +22,7 @@ Self-hosted deployments from a Git repository or a Docker image.
 - Stable `http://<app>.localhost:8081` addresses, plus custom domains with automatic HTTPS
 - Notifications by Slack, Discord, Telegram or email
 - Memory limits, encrypted environment variables, runtime logs and an activity history
+- A dashboard with live CPU and memory use of every application, Compose service and database
 
 Not built yet: a web terminal, scheduled tasks, multiple servers, teams and a public API.
 
