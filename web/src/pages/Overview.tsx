@@ -61,7 +61,7 @@ export function Overview() {
         const deployed = days.reduce((n, d) => n + d.healthy + d.failed, 0)
         const failed = days.reduce((n, d) => n + d.failed, 0)
         return (
-          <>
+          <div className="overview">
             <header className="page-header">
               <span className={`tile large tone-${status.tone}`}>
                 <status.icon size={22} className={status.tone === 'info' ? 'spin' : ''} aria-hidden="true" />
@@ -97,7 +97,7 @@ export function Overview() {
                 <Gauge label="Server memory in use by DEPLO" value={resources ? `${formatMemory(memory)} of ${formatMemory(hostMemory)}` : 'Measuring…'}
                   percent={hostMemory ? (memory / hostMemory) * 100 : 0} />
                 <Gauge label="Server CPU in use by DEPLO" value={resources ? `${resources.cpus} CPUs` : 'Measuring…'} percent={load} />
-                <Gauge label="Applications live" value={`${live} of ${apps.length}`} percent={apps.length ? (live / apps.length) * 100 : 0} />
+                <Gauge goal label="Applications live" value={`${live} of ${apps.length}`} percent={apps.length ? (live / apps.length) * 100 : 0} />
               </section>
             </div>
 
@@ -176,7 +176,7 @@ export function Overview() {
                 </section>
               </aside>
             </div>
-          </>
+          </div>
         )
       }}
     </Loaded>

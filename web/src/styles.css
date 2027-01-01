@@ -19,6 +19,7 @@
   --ink-muted: #93aaa6;
   --ink-border: #213432;
   --signal: #45c9bb;
+  --gap: 16px;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
   font: 500 14px/1.5 Raleway, system-ui, sans-serif;
   font-variant-numeric: lining-nums;
@@ -236,7 +237,7 @@ h1 .badge { padding: 3px 9px; border-radius: 6px; background: color-mix(in srgb,
 .address { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
 
 /* Cards. --id is the colour of the application or database; the tint is flat and says which one it is. */
-.app-cards, .db-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.app-cards, .db-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
 .app-cards > li, .db-cards > li { display: flex; flex-direction: column; position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
 .app-cards > li:not(.app-card-new):hover, .db-cards > li:not(.app-card-new):hover { border-color: var(--id); }
 .app-cards > li:has(.stretched:focus-visible), .db-cards > li:has(.stretched:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -503,15 +504,16 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .map-wires path.faded, .map-node.faded { opacity: 0.22; }
 
 /* Dashboard */
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 20px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: var(--gap); }
 .hero > section { min-width: 0; margin: 0; }
 .gauges { display: flex; flex-direction: column; justify-content: space-around; gap: 18px; }
 .gauge { display: flex; align-items: center; gap: 16px; }
 .gauge > svg { width: 82px; height: 82px; }
 .gauge circle { fill: none; stroke: var(--raised); stroke-width: 3.6; }
 .gauge circle.plain { stroke: var(--accent); }
+.gauge circle.ok { stroke: var(--ok); }
 .gauge circle.warn { stroke: var(--warn); }
-.gauge circle.plain, .gauge circle.warn { stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
+.gauge circle.plain, .gauge circle.ok, .gauge circle.warn { stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
 .gauge text { fill: var(--text); font-size: 7.5px; font-weight: 700; text-anchor: middle; font-variant-numeric: lining-nums; }
 .gauge > div { display: grid; min-width: 0; }
 .gauge strong { font-size: 17px; font-variant-numeric: tabular-nums lining-nums; }
@@ -524,7 +526,7 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .chart-peak { position: absolute; top: 0; left: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums lining-nums; }
 .chart figcaption, .bars figcaption { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums lining-nums; }
 .chart-waiting { display: grid; place-items: center; min-height: 170px; color: var(--muted); text-align: center; }
-.chart-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-bottom: 20px; }
+.chart-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
 .chart-pair > section { margin: 0; min-width: 0; }
 
 .memory-map { display: flex; flex-wrap: wrap; gap: 4px; margin: 14px 0 0; padding: 0; list-style: none; }
@@ -542,8 +544,12 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .bars i { background: var(--tone); }
 .bars i:first-of-type { border-radius: 4px 4px 0 0; }
 
-.dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 0 20px; align-items: start; margin-top: 22px; }
-.dashboard > * > section { margin: 0 0 20px; }
+.dashboard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: var(--gap); align-items: start; margin-top: var(--gap); }
+.dashboard > * { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); min-width: 0; }
+.dashboard > * > section { margin: 0; }
+/* Every block of the overview is the same distance from its neighbours. */
+.overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.overview > * { margin: 0; }
 .dashboard aside .panel { padding: 16px 18px; }
 .dashboard aside .panel > h2 { margin-bottom: 12px; }
 .container-usage, .mini-list { margin: 0; padding: 0; list-style: none; }

@@ -83,9 +83,10 @@ export function MemoryMap({ items }: { items: (Series & { memory: number })[] })
   )
 }
 
-export function Gauge({ percent, label, value, children }: { percent: number; label: string; value: string; children?: ReactNode }) {
+/** A ring for a share of something. With goal set, full is good; otherwise nearly full is a warning. */
+export function Gauge({ percent, label, value, goal, children }: { percent: number; label: string; value: string; goal?: boolean; children?: ReactNode }) {
   const filled = Math.min(100, Math.max(0, percent))
-  const tone = filled > 85 ? 'warn' : 'plain'
+  const tone = goal ? (filled === 100 ? 'ok' : 'warn') : filled > 85 ? 'warn' : 'plain'
   return (
     <div className="gauge">
       <svg viewBox="0 0 36 36" role="img" aria-label={`${label}: ${Math.round(filled)}%`}>
