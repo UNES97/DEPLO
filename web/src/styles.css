@@ -148,10 +148,11 @@ html { scroll-padding-bottom: 120px; }
 .dock nav { display: flex; gap: 2px; position: relative; padding: 0 8px; border-inline: 1px solid var(--ink-border); }
 .dock-indicator { position: absolute; top: 0; left: 0; height: 40px; border-radius: 10px; background: var(--ink-hover); box-shadow: inset 0 0 0 1px var(--ink-border); transition: transform 0.22s ease, width 0.22s ease; }
 .dock-item { display: flex; align-items: center; position: relative; border-radius: 10px; }
-.dock nav a { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; color: var(--ink-muted); font-weight: 600; white-space: nowrap; }
-.dock nav a:hover { color: var(--ink-text); text-decoration: none; }
-.dock nav a.active { color: var(--ink-text); }
-.dock nav a.active svg { color: var(--signal); }
+/* Only the dock's own links: popovers sit inside the same items but have a light background. */
+.dock .dock-item > a { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px; color: var(--ink-muted); font-weight: 600; white-space: nowrap; }
+.dock .dock-item > a:hover { color: var(--ink-text); text-decoration: none; }
+.dock .dock-item > a.active { color: var(--ink-text); }
+.dock .dock-item > a.active svg { color: var(--signal); }
 .count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ff8378; color: #2b0704; font-size: 11px; font-variant-numeric: lining-nums; }
 .dock button, .dock-new { height: 40px; min-width: 40px; border-color: transparent; border-radius: 10px; background: none; color: var(--ink-muted); }
 .dock button:hover, .dock button[aria-expanded='true'] { border-color: transparent; background: var(--ink-hover); color: var(--ink-text); }
@@ -488,8 +489,8 @@ dialog p { margin-bottom: 16px; }
 @media (max-width: 960px) {
   .dock .dock-search { min-width: 40px; padding: 0 10px; }
   .dock-search span, .dock-search kbd { display: none; }
-  .dock nav a { padding: 0 9px; }
-  .dock nav a:not(.active) > span { display: none; }
+  .dock .dock-item > a { padding: 0 9px; }
+  .dock .dock-item > a:not(.active) > span { display: none; }
   .app-head { display: none; }
   .app-rows > li { grid-template-columns: 36px minmax(0, 1fr) 120px 122px; }
   .app-live { display: none; }
@@ -507,13 +508,13 @@ dialog p { margin-bottom: 16px; }
   .dock-logo, .dock .dock-switch, .dock .dock-search, .dock .dock-new { display: none; }
   .dock nav { flex: 1; min-width: 0; padding: 0 4px 0 0; border-left: 0; }
   .dock-item { flex: 1; min-width: 0; }
-  .dock nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: 48px; padding: 0; font-size: 10px; }
+  .dock .dock-item > a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: 48px; padding: 0; font-size: 10px; }
   .dock-indicator { height: 48px; }
   .count { position: absolute; top: 2px; right: calc(50% - 22px); min-width: 16px; height: 16px; font-size: 10px; }
   .dock .dock-account { height: 48px; }
   .popover-panel { left: auto; right: -5px; translate: none; width: min(272px, calc(100vw - 16px)); }
   .dock .popover-panel .phone-only, .popover-panel a.phone-only { display: flex; }
-  .dock nav a:not(.active) > span { display: inline; }
+  .dock .dock-item > a:not(.active) > span { display: inline; }
   .auth { grid-template-columns: 1fr; }
   .auth-story { order: 2; }
   .release-path { grid-template-columns: 1fr; gap: 18px; }
