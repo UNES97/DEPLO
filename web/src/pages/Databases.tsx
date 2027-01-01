@@ -1,15 +1,17 @@
-import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { lazy, Suspense, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { ChevronRight, Database, Download, History, Link2, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronRight, Database, History, Link2, Plus, Trash2 } from 'lucide-react'
 import { siMysql, siPostgresql, siRedis } from 'simple-icons'
-import { api, download, type App } from '../api'
+import { api, type App } from '../api'
+import { BackupList, DailyToggle, OffServerNote, type Backup } from '../components/backups'
 import { BrandIcon } from '../components/icons'
 import { colorOf } from '../identity'
-import { Alert, CopyButton, Empty, Loaded, PageHeader, Time, Toggle, useAction, useData, useTitle } from '../ui'
+import { Alert, CopyButton, Empty, Loaded, PageHeader, useAction, useData, useTitle } from '../ui'
+
+const Terminal = lazy(() => import('../components/terminal'))
 
 type Engine = 'postgres' | 'mysql' | 'redis'
 type Item = { id: number; name: string; engine: Engine; state: 'ready' | 'starting' | 'stopped'; daily: boolean; createdAt: string; url?: string }
-type Backup = { id: number; size: number; error: string; createdAt: string }
 
 const engines = {
   postgres: { label: 'PostgreSQL', icon: siPostgresql, about: 'The dependable relational default', variable: 'DATABASE_URL' },
@@ -24,8 +26,6 @@ const Tile = ({ id, engine }: { id: number; engine: Engine }) => (
 )
 
 const State = ({ state }: { state: Item['state'] }) => <span className={`badge tone-${states[state].tone}`}><span className="dot" /> {states[state].label}</span>
-
-const size = (bytes: number) => (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`)
 
 export function Databases() {
   const state = useData<Item[]>('/databases', 4000)
@@ -116,37 +116,28 @@ export function Databases() {
 
 export function DatabasePage() {
   const { id } = useParams()
-  const state = useData<{ database: Item; backups: Backup[]; restorable: boolean }>(`/databases/${id}`, 4000)
+  const state = useData<{ database: Item; backups: Backup[]; restorable: boolean; offServer: boolean }>(`/databases/${id}`, 4000)
   return <Loaded state={state}>{(data) => <Detail key={data.database.id} {...data} reload={state.reload} />}</Loaded>
 }
 
-function Detail({ database: db, backups, restorable, reload }: { database: Item; backups: Backup[]; restorable: boolean; reload: () => void }) {
+function Detail({ database: db, backups, restorable, offServer, reload }: {
+  database: Item
+  backups: Backup[]
+  restorable: boolean
+  offServer: boolean
+  reload: () => void
+}) {
   const apps = useData<App[]>('/apps', 0).data
   const navigate = useNavigate()
   const { busy, run } = useAction()
-  const restoreDialog = useRef<HTMLDialogElement>(null)
   const deleteDialog = useRef<HTMLDialogElement>(null)
-  const [restoring, setRestoring] = useState<Backup>()
   const [confirm, setConfirm] = useState('')
   const [appId, setAppId] = useState('')
   const [variable, setVariable] = useState(engines[db.engine].variable)
   const [reveal, setReveal] = useState(false)
-  // The switch moves at once and goes back if saving fails.
-  const [daily, setDaily] = useState(db.daily)
   useTitle(db.name)
 
   const act = (operation: () => Promise<unknown>, done: string) => run(async () => { await operation(); reload() }, done)
-  const schedule = (next: boolean) => {
-    setDaily(next)
-    act(async () => {
-      try {
-        await api(`/databases/${db.id}`, 'PUT', { daily: next })
-      } catch (error) {
-        setDaily(!next)
-        throw error
-      }
-    }, next ? 'Daily backups on.' : 'Daily backups off.')
-  }
   const attach = (e: FormEvent) => {
     e.preventDefault()
     const app = apps?.find((a) => a.id === Number(appId))
@@ -192,59 +183,25 @@ function Detail({ database: db, backups, restorable, reload }: { database: Item;
       </section>
 
       <section className="panel settings-group">
-        <div><h2>Backups</h2><p className="muted">The newest 7 are kept on this server. Download one to keep a copy elsewhere.</p></div>
+        <div><h2>Backups</h2><p className="muted">The newest 7 are kept.</p></div>
         <div>
-          <Toggle label="Back up every day" checked={daily} onChange={schedule} />
-          {backups.length ? (
-            <ul className="rows">
-              {backups.map((b) => (
-                <li key={b.id}>
-                  <span className="grow">
-                    <strong><Time at={b.createdAt} /></strong>{' '}
-                    <span className={b.error ? 'danger-text' : 'muted'}>{b.error || size(b.size)}</span>
-                  </span>
-                  {!b.error && (
-                    <>
-                      <button className="small" onClick={() => run(() => download(`/backups/${b.id}/download`))}><Download size={13} aria-hidden="true" /> Download</button>
-                      {restorable && (
-                        <button className="small" onClick={() => { setRestoring(b); setConfirm(''); restoreDialog.current?.showModal() }}>
-                          <RotateCcw size={13} aria-hidden="true" /> Restore
-                        </button>
-                      )}
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">No backups yet.</p>
-          )}
+          <OffServerNote connected={offServer} />
+          <DailyToggle initial={db.daily} save={(daily) => api(`/databases/${db.id}`, 'PUT', { daily })} />
+          <BackupList backups={backups} name={db.name} restorable={restorable} onRestored={reload} />
         </div>
       </section>
 
-      <section className="panel danger-zone">
-        <div><h2>Delete database</h2><p className="muted">Removes the database, its data and every backup.</p></div>
-        <button className="danger" onClick={() => { setConfirm(''); deleteDialog.current?.showModal() }}><Trash2 size={15} aria-hidden="true" /> Delete</button>
+      <section className="panel">
+        <h2>Terminal</h2>
+        <Suspense fallback={<p className="muted">Loading…</p>}>
+          <Terminal path={`/databases/${db.id}/terminal`} title={db.name} note="What you change here changes the live data." />
+        </Suspense>
       </section>
 
-      <dialog ref={restoreDialog} aria-labelledby="restore-title">
-        <form onSubmit={(e) => {
-          e.preventDefault()
-          restoreDialog.current?.close()
-          act(() => api(`/backups/${restoring!.id}/restore`, 'POST'), 'Database restored.')
-        }}>
-          <h2 id="restore-title">Restore this backup?</h2>
-          <p>Current data in <strong>{db.name}</strong> is replaced with the backup from {restoring && <Time at={restoring.createdAt} />}.</p>
-          <label className="field">
-            <span>Type <strong>{db.name}</strong> to confirm</span>
-            <input autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-          </label>
-          <div className="actions">
-            <button className="danger solid" disabled={confirm !== db.name}>Restore</button>
-            <button type="button" onClick={() => restoreDialog.current?.close()}>Cancel</button>
-          </div>
-        </form>
-      </dialog>
+      <section className="panel danger-zone">
+        <div><h2>Delete database</h2><p className="muted">Removes the database, its data and the backups on this server.</p></div>
+        <button className="danger" onClick={() => { setConfirm(''); deleteDialog.current?.showModal() }}><Trash2 size={15} aria-hidden="true" /> Delete</button>
+      </section>
 
       <dialog ref={deleteDialog} aria-labelledby="delete-database">
         <form onSubmit={(e) => {
@@ -255,7 +212,7 @@ function Detail({ database: db, backups, restorable, reload }: { database: Item;
           }, `${db.name} deleted.`)
         }}>
           <h2 id="delete-database">Delete {db.name}?</h2>
-          <p>All data and backups are removed. This cannot be undone.</p>
+          <p>All data and the backups on this server are removed. Copies in off-server storage stay. This cannot be undone.</p>
           <label className="field">
             <span>Type <strong>{db.name}</strong> to confirm</span>
             <input autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />

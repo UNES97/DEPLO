@@ -698,6 +698,10 @@ func (e *Engine) RemoveApp(ctx context.Context, appID int64, slug string) error 
 		_, _ = Output(ctx, "docker", "rmi", image)
 	}
 	_, _ = Output(ctx, "docker", "network", "rm", e.appNetwork(appID))
+	// Local backup files go with the application; copies in off-server storage are left in place.
+	if err := os.RemoveAll(filepath.Join(e.BackupDir, e.appBackupFolder(appID))); err != nil {
+		return err
+	}
 	filter := "label=deplo.app=" + strconv.FormatInt(appID, 10)
 	volumes, err := Output(ctx, "docker", "volume", "ls", "--filter", filter, "--format", "{{.Name}}")
 	if err != nil {

@@ -28,6 +28,8 @@ type appView struct {
 	History []outcome `json:"history"`
 	// Services names the parts of a live Compose release.
 	Services []string `json:"services"`
+	// DataServices are the ones that hold a database DEPLO can back up.
+	DataServices []string `json:"dataServices"`
 }
 
 type outcome struct {
@@ -120,12 +122,15 @@ func (s *Server) apps(ctx context.Context, id, previewsOf *int64) ([]appView, er
 			return nil, err
 		}
 		containers[a.ID], stopped[a.ID] = []string{container}, isStopped
-		a.Services = []string{}
+		a.Services, a.DataServices = []string{}, []string{}
 		if len(members) > 0 {
 			containers[a.ID] = nil
 			for _, m := range members {
 				containers[a.ID] = append(containers[a.ID], m.Container)
 				a.Services = append(a.Services, m.Name)
+				if deploy.ServiceEngine(m) != "" {
+					a.DataServices = append(a.DataServices, m.Name)
+				}
 			}
 		}
 		a.URL = s.appURL(a.Slug, a.Domain)

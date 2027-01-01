@@ -72,6 +72,7 @@ export type App = AppSettings & {
   latest: Deployment | null
   history: { id: number; status: Status }[]
   services: string[]
+  dataServices: string[]
 }
 
 export type Event = { id: number; appId: number | null; appName: string; message: string; at: string }

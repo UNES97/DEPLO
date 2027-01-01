@@ -5,5 +5,5 @@ export default defineConfig({
   plugins: [react()],
   // Inlined data: assets would be blocked by the server's Content-Security-Policy.
   build: { assetsInlineLimit: 0 },
-  server: { proxy: { '/api': 'http://127.0.0.1:8080' } },
+  server: { proxy: { '/api': { target: 'http://127.0.0.1:8080', ws: true } } },
 })

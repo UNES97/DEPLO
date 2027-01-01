@@ -410,6 +410,25 @@ func TestComposeReleaseKeepsBackingServices(t *testing.T) {
 	}
 }
 
+func TestFailedBackupsDoNotPushOutGoodOnes(t *testing.T) {
+	h := newHarness(t)
+	h.e.BackupDir = t.TempDir()
+	var id int64
+	err := h.e.DB.QueryRow(h.ctx, `INSERT INTO databases (name, slug, engine, password) VALUES ('d', 'd', 'postgres', '') RETURNING id`).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`INSERT INTO backups (database_id, file) VALUES ($1, 'good')`, id)
+	for range keepBackups + 2 {
+		h.exec(`INSERT INTO backups (database_id, file, error) VALUES ($1, 'bad', 'boom')`, id)
+	}
+	h.e.pruneBackups(h.ctx, Database{ID: id, Slug: "d", Engine: "postgres"}.Target())
+	got := h.value(`SELECT count(*) FILTER (WHERE error='') || ' ' || count(*) FILTER (WHERE error<>'') FROM backups`)
+	if got != fmt.Sprintf("1 %d", keepBackups) {
+		t.Fatalf("good and failed kept: %s", got)
+	}
+}
+
 func TestAppLimitsAreApplied(t *testing.T) {
 	h := newHarness(t)
 	h.exec(`UPDATE apps SET memory_mb=1024`)

@@ -4,19 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
-
-// keepBackups is how many backups of each database are kept.
-const keepBackups = 7
 
 type databaseEngine struct {
 	image, data, scheme, user, extension string
@@ -35,7 +28,7 @@ var databaseEngines = map[string]databaseEngine{
 		},
 		ready:   "pg_isready -h 127.0.0.1 -U deplo -d app",
 		dump:    "pg_dump -U deplo -Fc app",
-		restore: "pg_restore -U deplo -d app --clean --if-exists --no-owner --single-transaction",
+		restore: `u=deplo; d=app; ` + postgresDisconnect + "pg_restore -U deplo -d app --clean --if-exists --no-owner --single-transaction",
 	},
 	"mysql": {
 		image: "mysql:8.4", data: "/var/lib/mysql", scheme: "mysql", user: "deplo", port: 3306, extension: "sql",
@@ -44,7 +37,7 @@ var databaseEngines = map[string]databaseEngine{
 		},
 		ready:   `MYSQL_PWD="$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u deplo -e "select 1" app`,
 		dump:    `MYSQL_PWD="$MYSQL_PASSWORD" mysqldump -u deplo --single-transaction --no-tablespaces app`,
-		restore: `MYSQL_PWD="$MYSQL_PASSWORD" mysql -u deplo app`,
+		restore: `export MYSQL_PWD="$MYSQL_PASSWORD"; c=mysql; u=deplo; db=app; ` + mysqlDisconnect + mysqlRestore + " app",
 	},
 	"redis": {
 		image: "redis:7-alpine", data: "/data", scheme: "redis", user: "default", port: 6379, extension: "rdb",
@@ -173,115 +166,4 @@ func (e *Engine) RemoveDatabase(ctx context.Context, d Database) error {
 		}
 	}
 	return os.RemoveAll(filepath.Join(e.BackupDir, d.Slug))
-}
-
-// Backup dumps a database to a file and records the outcome.
-func (e *Engine) Backup(ctx context.Context, d Database) error {
-	engine := databaseEngines[d.Engine]
-	name := time.Now().UTC().Format("20060102-150405.000") + "." + engine.extension
-	size, err := e.dump(ctx, d, engine, name)
-	message := ""
-	if err != nil {
-		message = err.Error()
-	}
-	e.exec(`INSERT INTO backups (database_id, file, size, error) VALUES ($1, $2, $3, $4)`, d.ID, name, size, message)
-	e.pruneBackups(ctx, d)
-	return err
-}
-
-func (e *Engine) BackupPath(d Database, file string) string {
-	return filepath.Join(e.BackupDir, d.Slug, filepath.Base(file))
-}
-
-func (e *Engine) dump(ctx context.Context, d Database, engine databaseEngine, name string) (int64, error) {
-	path := e.BackupPath(d, name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return 0, err
-	}
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return 0, err
-	}
-	defer out.Close()
-	var problem strings.Builder
-	cmd := exec.CommandContext(ctx, "docker", "exec", d.Container(), "sh", "-c", engine.dump)
-	cmd.Stdout, cmd.Stderr = out, &problem
-	if err := cmd.Run(); err != nil {
-		out.Close()
-		os.Remove(path)
-		return 0, fmt.Errorf("backup failed: %s", strings.TrimSpace(problem.String()))
-	}
-	info, err := out.Stat()
-	if err != nil {
-		return 0, err
-	}
-	return info.Size(), nil
-}
-
-// Restore replaces the contents of a database with a backup.
-func (e *Engine) Restore(ctx context.Context, d Database, file string) error {
-	engine := databaseEngines[d.Engine]
-	in, err := os.Open(e.BackupPath(d, file))
-	if err != nil {
-		return errors.New("the backup file no longer exists")
-	}
-	defer in.Close()
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", d.Container(), "sh", "-c", engine.restore)
-	var problem strings.Builder
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = io.Reader(in), io.Discard, &problem
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("restore failed: %s", strings.TrimSpace(problem.String()))
-	}
-	return nil
-}
-
-func (e *Engine) pruneBackups(ctx context.Context, d Database) {
-	rows, err := e.DB.Query(ctx, `DELETE FROM backups WHERE database_id=$1 AND id NOT IN (
-		SELECT id FROM backups WHERE database_id=$1 ORDER BY id DESC LIMIT $2) RETURNING file`, d.ID, keepBackups)
-	if err != nil {
-		log.Printf("pruning backups: %v", err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var file string
-		if rows.Scan(&file) == nil {
-			os.Remove(e.BackupPath(d, file))
-		}
-	}
-}
-
-// Schedule makes the daily backups until ctx ends.
-func (e *Engine) Schedule(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Minute)
-	defer ticker.Stop()
-	for {
-		rows, err := e.DB.Query(ctx, `SELECT d.id, d.name, d.slug, d.engine, d.password FROM databases d WHERE d.daily AND NOT EXISTS (
-			SELECT 1 FROM backups b WHERE b.database_id=d.id AND b.created_at > now() - interval '24 hours')`)
-		var due []Database
-		if err == nil {
-			for rows.Next() {
-				var d Database
-				var sealed string
-				if rows.Scan(&d.ID, &d.Name, &d.Slug, &d.Engine, &sealed) == nil {
-					d.Password, _ = e.Box.Open(sealed)
-					due = append(due, d)
-				}
-			}
-			rows.Close()
-		}
-		for _, d := range due {
-			if err := e.Backup(ctx, d); err != nil {
-				e.Activity(0, d.Name, "Scheduled backup failed")
-				if n, ok := e.Notification(ctx); ok {
-					_ = Send(ctx, n.URL, "Scheduled backup of "+d.Name+" failed\n"+err.Error())
-				}
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }

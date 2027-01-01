@@ -98,6 +98,14 @@ CREATE TABLE IF NOT EXISTS backups (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- A backup belongs to a managed database, or to one database service of a Compose application.
+ALTER TABLE backups ALTER COLUMN database_id DROP NOT NULL;
+ALTER TABLE backups ADD COLUMN IF NOT EXISTS app_id bigint REFERENCES apps(id) ON DELETE CASCADE;
+ALTER TABLE backups ADD COLUMN IF NOT EXISTS service text NOT NULL DEFAULT '';
+ALTER TABLE backups ADD COLUMN IF NOT EXISTS remote text NOT NULL DEFAULT '';
+ALTER TABLE backups ADD COLUMN IF NOT EXISTS remote_error text NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS backup_daily boolean NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS activity (
     id       bigserial PRIMARY KEY,
     app_id   bigint REFERENCES apps(id) ON DELETE SET NULL,

@@ -22,13 +22,6 @@ type databaseView struct {
 	URL       string    `json:"url,omitempty"`
 }
 
-type backupView struct {
-	ID        int64     `json:"id"`
-	Size      int64     `json:"size"`
-	Error     string    `json:"error"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
 func (s *Server) database(r *http.Request, id int64) (deploy.Database, databaseView, error) {
 	var d deploy.Database
 	var v databaseView
@@ -116,7 +109,7 @@ func (s *Server) getDatabase(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v.URL, v.State = d.URL(), s.Engine.DatabaseStates(r.Context(), []deploy.Database{d})[d.Container()]
-	rows, err := s.DB.Query(r.Context(), `SELECT id, size, error, created_at FROM backups WHERE database_id=$1 ORDER BY id DESC`, d.ID)
+	rows, err := s.DB.Query(r.Context(), `SELECT id, size, error, created_at, remote<>'', remote_error FROM backups WHERE database_id=$1 ORDER BY id DESC`, d.ID)
 	if err != nil {
 		return err
 	}
@@ -124,7 +117,8 @@ func (s *Server) getDatabase(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return reply(w, 200, map[string]any{"database": v, "backups": backups, "restorable": deploy.Restorable(d.Engine)})
+	_, offServer := s.Engine.Storage(r.Context())
+	return reply(w, 200, map[string]any{"database": v, "backups": backups, "restorable": deploy.Restorable(d.Engine), "offServer": offServer})
 }
 
 func (s *Server) updateDatabase(w http.ResponseWriter, r *http.Request) error {
@@ -186,61 +180,6 @@ func (s *Server) attachDatabase(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.Engine.Activity(in.AppID, name, "Environment variables updated: connected to "+d.Name)
 	return reply(w, 200, struct{}{})
-}
-
-func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) error {
-	d, _, err := s.pathDatabase(r)
-	if err != nil {
-		return err
-	}
-	if err := s.Engine.Backup(r.Context(), d); err != nil {
-		return apiError{http.StatusBadGateway, "The backup failed. Check that the database is ready."}
-	}
-	s.Engine.Activity(0, d.Name, "Database backed up")
-	return reply(w, 201, struct{}{})
-}
-
-func (s *Server) backup(r *http.Request) (deploy.Database, string, time.Time, error) {
-	var databaseID int64
-	var file string
-	var at time.Time
-	id, err := pathID(r)
-	if err != nil {
-		return deploy.Database{}, "", at, err
-	}
-	err = s.DB.QueryRow(r.Context(), `SELECT database_id, file, created_at FROM backups WHERE id=$1 AND error=''`, id).
-		Scan(&databaseID, &file, &at)
-	if err != nil {
-		return deploy.Database{}, "", at, err
-	}
-	d, _, err := s.database(r, databaseID)
-	return d, file, at, err
-}
-
-func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) error {
-	d, file, _, err := s.backup(r)
-	if err != nil {
-		return err
-	}
-	if !deploy.Restorable(d.Engine) {
-		return conflict("Redis backups can be downloaded, but not restored from here.")
-	}
-	if err := s.Engine.Restore(r.Context(), d, file); err != nil {
-		return apiError{http.StatusBadGateway, strings.ToUpper(err.Error()[:1]) + err.Error()[1:]}
-	}
-	s.Engine.Activity(0, d.Name, "Database restored from a backup")
-	return reply(w, 200, struct{}{})
-}
-
-func (s *Server) downloadBackup(w http.ResponseWriter, r *http.Request) error {
-	d, file, _, err := s.backup(r)
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+url.PathEscape(d.Slug+"-"+file)+`"`)
-	http.ServeFile(w, r, s.Engine.BackupPath(d, file))
-	return nil
 }
 
 func (s *Server) getNotifications(w http.ResponseWriter, r *http.Request) error {

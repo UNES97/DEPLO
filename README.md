@@ -10,7 +10,7 @@ Self-hosted deployments from a Git repository or a Docker image.
 - Public Git repositories over HTTPS, and private GitHub repositories with an access token
 - Builds from your Dockerfile, or without one for Node.js, Next.js, Nuxt, Vite and other front ends, Python (FastAPI, Flask,
   Django, Streamlit), Go and static sites
-- Ready-made Docker images and one-click services
+- Ready-made Docker images and 20 one-click services
 - Docker Compose projects: every service on a private network, with one of them receiving visitors
 - Deploy on push and pull request previews, through a GitHub webhook
 - Live build logs, cancellation, rollback, restart, stop and start
@@ -18,14 +18,16 @@ Self-hosted deployments from a Git repository or a Docker image.
 
 **Running**
 - Persistent storage folders that survive deployments
-- PostgreSQL, MySQL and Redis, with manual or daily backups and restore (Redis: download only)
+- PostgreSQL, MySQL and Redis, with manual or daily backups, optional copies to S3-compatible storage, and restore
+  (Redis: download only)
 - Stable `http://<app>.localhost:8081` addresses, plus custom domains with automatic HTTPS
 - Notifications by Slack, Discord, Telegram or email
 - Memory limits, encrypted environment variables, runtime logs and an activity history
 - A dashboard with an hour of CPU and memory history for every application, Compose service and database
 - A server map showing which applications visitors reach and which databases each one uses
+- A terminal in the browser for every application, Compose service and database
 
-Not built yet: a web terminal, scheduled tasks, multiple servers, teams and a public API.
+Not built yet: scheduled tasks, multiple servers, teams and a public API.
 
 ## Docker Compose
 
@@ -42,7 +44,18 @@ so a repository cannot take control of the server.
   the web service and every service built from the repository
 - Services that only use an image, such as databases, keep running between releases until their definition changes
 - Files and folders mounted from the repository are copied into the container before it starts
-- Compose releases cannot be rolled back, and their volumes are not part of database backups
+- Compose releases cannot be rolled back
+- PostgreSQL, MySQL, MariaDB, MongoDB and Redis services using the official images can be backed up from the app's
+  Backups tab. Other volumes are not backed up
+
+## Backups
+
+Managed databases and Compose database services are dumped by hand or once a day, and the newest 7 are kept. Connect an
+S3-compatible bucket under Settings (Amazon S3, Cloudflare R2, Backblaze B2, MinIO) to copy each one off the server.
+
+A restore closes open database connections first, and pauses the other services of a Compose app while it runs. Redis
+backups can only be downloaded. Deleting an app or database removes its backups on this server; the copies in the bucket
+stay. Keep `DEPLO_SECRET_KEY` somewhere safe, outside the server.
 
 ## Run it
 
@@ -74,7 +87,8 @@ Deploy only code and images you trust. By default both ports listen on `127.0.0.
 sign-in page on the internet: use a long, unique password.
 
 Applications and databases share one Docker network, so any application can try to connect to any database (they still need
-its password). Pull requests from forks are never built. Backups stay on the same server until you download them.
+its password). Pull requests from forks are never built. Backups stay on this server unless you connect off-server storage.
+The terminal gives a shell inside a container, so anyone who can sign in can read what the container holds.
 
 ## Configuration
 

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate, useParams } from 'react-router'
 import {
-  ArrowRight, ChevronRight, Container, ExternalLink, Eye, GitBranch, Globe, History, KeyRound, LayoutDashboard, Play, Power, RotateCw, ScrollText,
-  Settings, Square, Trash2,
+  ArrowRight, ChevronRight, Container, DatabaseBackup, ExternalLink, Eye, GitBranch, Globe, History, KeyRound, LayoutDashboard, Play, Power, RotateCw,
+  ScrollText, Settings, Square, SquareTerminal, Trash2,
 } from 'lucide-react'
 import { api, type App, type Deployment } from '../api'
 import { Commit, DeploymentList } from '../components/apps'
+import { BackupList, DailyToggle, OffServerNote, type Backup } from '../components/backups'
 import { DomainFields, Previews, PushFields } from '../components/delivery'
 import { BuildFields, EnvEditor, PortField, RuntimeFields, SaveBar, settingsOf, StorageFields, toEnv, toRows } from '../components/forms'
 import { repoName, RepoIcon, sourceName } from '../components/icons'
@@ -21,9 +22,13 @@ const tabs = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
   { key: 'deployments', label: 'Deployments', icon: History },
   { key: 'logs', label: 'Logs', icon: ScrollText },
+  { key: 'terminal', label: 'Terminal', icon: SquareTerminal },
   { key: 'environment', label: 'Environment', icon: KeyRound },
+  { key: 'backups', label: 'Backups', icon: DatabaseBackup },
   { key: 'settings', label: 'Settings', icon: Settings },
 ]
+
+const Terminal = lazy(() => import('../components/terminal'))
 
 export function Application() {
   const { id, tab = 'overview' } = useParams()
@@ -89,7 +94,7 @@ function Detail({ app, deployments, previews, tab, reload }: Data & { tab: strin
         )}
       </PageHeader>
       <nav className="tabs" aria-label="Application" ref={tabBar}>
-        {tabs.map((t) => (
+        {tabs.filter((t) => t.key !== 'backups' || app.dataServices.length > 0).map((t) => (
           <NavLink key={t.key} end to={t.key === 'overview' ? `/apps/${app.id}` : `/apps/${app.id}/${t.key}`}>
             <t.icon size={15} aria-hidden="true" /> {t.label}
           </NavLink>
@@ -106,30 +111,100 @@ function Detail({ app, deployments, previews, tab, reload }: Data & { tab: strin
           </Empty>
         ))}
       {tab === 'environment' && <Environment app={app} />}
+      {tab === 'terminal' &&
+        (app.current && app.status !== 'stopped' ? (
+          <RuntimeTerminal key={app.current.id} app={app} />
+        ) : (
+          <Empty icon={SquareTerminal} title="The application is not running">
+            <p>Deploy or start it, then open a terminal inside it.</p>
+          </Empty>
+        ))}
+      {tab === 'backups' && <AppBackups app={app} />}
       {tab === 'settings' && <AppSettingsForm app={app} reload={reload} />}
     </>
   )
 }
 
-/** Output of the running application; a Compose application has one log per service. */
-function RuntimeLogs({ app }: { app: App }) {
+function ServicePicker({ services, value, onChange }: { services: string[]; value: string; onChange: (s: string) => void }) {
+  if (!services.length) return null
+  return (
+    <div className="toolbar">
+      <div className="segmented" role="group" aria-label="Service">
+        {services.map((s) => (
+          <button key={s} aria-pressed={value === s} onClick={() => onChange(s)}>{s}</button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** A Compose application has one log and one terminal per service; start with the public one. */
+function useService(app: App) {
   const [picked, setPicked] = useState('')
   const service = app.services.includes(picked) ? picked : app.services.includes(app.service) ? app.service : (app.services[0] ?? '')
+  return [service, setPicked] as const
+}
+
+const byService = (service: string) => (service ? `?service=${encodeURIComponent(service)}` : '')
+
+function RuntimeLogs({ app }: { app: App }) {
+  const [service, setService] = useService(app)
   return (
     <>
-      {app.services.length > 0 && (
-        <div className="toolbar">
-          <div className="segmented" role="group" aria-label="Service">
-            {app.services.map((s) => (
-              <button key={s} aria-pressed={service === s} onClick={() => setPicked(s)}>{s}</button>
-            ))}
-          </div>
-        </div>
-      )}
+      <ServicePicker services={app.services} value={service} onChange={setService} />
       <Logs key={service} name={service ? `${app.slug}-${service}` : app.slug}
-        path={`/apps/${app.id}/logs${service ? `?service=${encodeURIComponent(service)}` : ''}`}
-        empty="The application has not written any output." />
+        path={`/apps/${app.id}/logs${byService(service)}`} empty="The application has not written any output." />
     </>
+  )
+}
+
+function RuntimeTerminal({ app }: { app: App }) {
+  const [service, setService] = useService(app)
+  return (
+    <>
+      <ServicePicker services={app.services} value={service} onChange={setService} />
+      <Suspense fallback={<p className="muted">Loading…</p>}>
+        <Terminal key={service} path={`/apps/${app.id}/terminal${byService(service)}`} title={service || app.name}
+          note="Changes to files outside its storage folders are lost on the next deployment." />
+      </Suspense>
+    </>
+  )
+}
+
+type ServiceBackups = { name: string; engine: string; restorable: boolean; backups: Backup[] }
+
+function AppBackups({ app }: { app: App }) {
+  const state = useData<{ services: ServiceBackups[]; daily: boolean; offServer: boolean }>(`/apps/${app.id}/backups`, 5000)
+  const { busy, run } = useAction()
+  return (
+    <Loaded state={state}>
+      {({ services, daily, offServer }) => (
+        <>
+          <section className="panel">
+            <OffServerNote connected={offServer} />
+            <DailyToggle initial={daily} save={(next) => api(`/apps/${app.id}/backups`, 'PUT', { daily: next })} />
+            <p className="muted">
+              PostgreSQL backs up the database named in <code>POSTGRES_DB</code>, and MySQL or MariaDB the one in{' '}
+              <code>MYSQL_DATABASE</code>. The newest 7 are kept.
+            </p>
+          </section>
+          {services.map((s) => (
+            <section className="panel" key={s.name}>
+              <div className="section-head">
+                <h2>{s.name} <span className="tag">{s.engine}</span></h2>
+                <button className="small" disabled={busy} onClick={() => run(async () => {
+                  await api(`/apps/${app.id}/backups/${encodeURIComponent(s.name)}`, 'POST')
+                  await state.reload()
+                }, `${s.name} backed up.`)}>
+                  <History size={13} aria-hidden="true" /> {busy ? 'Working…' : 'Back up now'}
+                </button>
+              </div>
+              <BackupList backups={s.backups} name={s.name} restorable={s.restorable} onRestored={state.reload} />
+            </section>
+          ))}
+        </>
+      )}
+    </Loaded>
   )
 }
 

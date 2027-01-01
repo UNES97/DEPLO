@@ -5,6 +5,7 @@ import { api, session, type Event } from '../api'
 import { ActivityFeed } from '../components/apps'
 import { GitHubIcon } from '../components/icons'
 import { Notifications } from '../components/notifications'
+import { BackupStorage } from '../components/storage'
 import { shortcuts } from '../shortcuts'
 import { useTheme } from '../theme'
 import { Loaded, PageHeader, useAction, useData, useTitle } from '../ui'
@@ -112,6 +113,7 @@ export function Settings() {
         </Loaded>
       </section>
       <Notifications />
+      <BackupStorage />
       <section className="panel">
         <h2>Appearance</h2>
         <div className="segmented" role="group" aria-label="Theme">

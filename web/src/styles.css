@@ -473,6 +473,19 @@ select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(-
 .service-list small, .service-list code { color: var(--muted); font-weight: 500; }
 .service-list button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
+/* Shell */
+.terminal .shell { height: min(520px, 60vh); padding: 10px 6px 6px 12px; }
+.shell-start { display: grid; justify-items: center; gap: 12px; padding: 44px 24px; color: var(--ink-muted); text-align: center; }
+.shell-start p { max-width: 460px; }
+.off-server { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 14px; }
+.off-server svg { color: var(--tone); margin-top: 2px; }
+.block { display: block; }
+.panel .rows .tag { flex: none; }
+@media (max-width: 760px) {
+  .panel .rows > li { flex-wrap: wrap; gap: 8px; }
+  .panel .rows > li > .grow { flex-basis: 100%; }
+}
+
 /* Server map */
 .server-map { display: grid; grid-template-columns: 112px minmax(40px, 1fr) minmax(220px, 340px) minmax(40px, 1fr) minmax(220px, 340px); align-items: start; }
 .server-map.no-data { grid-template-columns: 112px minmax(40px, 240px) minmax(220px, 420px); justify-content: center; }
